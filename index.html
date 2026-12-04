@@ -341,7 +341,7 @@ const SUMMARY_LINES = 7;
  * out from the same set of matches. Move it forward to take in newer matches.
  */
 const DATA_UNTIL = Date.parse('2026-12-04T06:30:00Z') / 1000;
-const BUILD = '2026-12-04 06:54 UTC';   // shown on the last page, so it is clear which version is live
+const BUILD = '2026-12-04 07:09 UTC';   // shown on the last page, so it is clear which version is live
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -991,16 +991,21 @@ function tallyLobby(tally, match, accountId, assets, won) {
     else { tally.rejuv.lost++; if (killedByUs) tally.rejuv.stolen++; }
   }
 
+  // Other players leaving only counts in matches the player stayed in: once they quit themselves, the
+  // rest of the lobby tends to follow. An enemy who quit on the player's kill still counts either way.
+  const iQuit = Boolean(quitOf(me));
   let mateLeft = false, foeLeft = false;
   for (const p of players) {
     const quit = quitOf(p);
     if (!quit) continue;
     const q = tally.quits;
     if (p === me) { q.mine++; q.mineRage += quit.rage ? 1 : 0; continue; }
+    const baited = p.team !== me.team && quit.rage && quit.killerSlot === me.player_slot;
+    if (iQuit && !baited) continue;
     if (quit.early) q.early++;
     if (p.team === me.team) { q.mates++; mateLeft = true; continue; }
-    q.foes++; foeLeft = true;
-    if (quit.rage) { q.foesRage++; if (quit.killerSlot === me.player_slot) q.baited++; }
+    q.foes++; foeLeft = !iQuit;
+    if (quit.rage) { q.foesRage++; if (baited) q.baited++; }
   }
   if (won !== undefined && mateLeft !== foeLeft) {
     const row = mateLeft ? tally.quits.shortHanded : tally.quits.upAPlayer;
@@ -1658,7 +1663,7 @@ function buildCatalog(s) {
     add({
       id: 'leavers', group: 'Lobby', label: 'Players who quit your matches', value: fmt(left),
       line: [B(fmt(left)), ' ' + plural(left, 'player') + ' quit a match you were in'],
-      score: left >= 3 && q.baited < 2 ? clamp(left / L.matches * 5, 0, 0.6) : 0,
+      score: left >= 3 && q.baited < 2 && q.mine < 2 ? clamp(left / L.matches * 5, 0, 0.6) : 0,   // not next to a rage card
       card: { kicker: 'Leavers', title: 'Players who quit a match you were in', big: left, facts: facts.slice(0, 2).concat(facts.slice(3)) },
     });
     add({ id: 'mates-quit', group: 'Lobby', label: 'Teammates who quit', value: fmt(q.mates) });

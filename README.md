@@ -58,7 +58,9 @@ Some definitions:
 - **Leavers.** A player left if the match record has an abandon time for them. "Right after dying" means
   the abandon was recorded within 75 seconds of a death, or about five minutes after it with no death in
   between (they dropped at the death and the reconnect timer ran out). "Gone in the first minutes" means
-  the abandon was recorded within the first eight minutes.
+  the abandon was recorded within the first eight minutes. Other players leaving is only counted in
+  matches the player did not quit themselves, and the leavers card is not shown next to a rage quitter
+  or rage baited card.
 - **Comeback and throw.** The largest soul deficit of the team in a match it won, and the largest lead in
   a match it lost, read from the net worth samples before the final one.
 - **Enemy side of the map.** Team 0 starts at the low end of the map's y axis, so a death on the other
