@@ -30,11 +30,12 @@ The last page also shows the version (`BUILD` in the script), to tell which buil
 
 ## Sharing
 
-**Share** turns every card into a 1080 x 1350 picture (the summary first, then the story in order) and
-hands them, with a line of text and the site's address, to the device's share sheet, where X, Instagram
+Every page has a **Share** button in its corner that shares that page alone, as a 1080 x 1350 picture
+with a line of text and the site's address. **Share all** on the summary does the same for every card
+(the summary first, then the story in order). The pictures are handed, with a line of text and the site's address, to the device's share sheet, where X, Instagram
 and the rest take over. A web page cannot post into those apps itself. Where the browser cannot share
-files, the pictures are saved as a ZIP instead and a "Post on X" link opens a post with the text and
-address filled in. **Save images** always saves the ZIP. Each picture carries the site's address.
+files, the picture is saved instead (a ZIP for the whole set) and a "Post on X" link opens a post with
+the text and address filled in. **Save images** always saves the ZIP. Each picture carries the site's address.
 
 The pictures are drawn by the page itself (`paintCard`): it reads where the browser put every word,
 image and line of a card and repeats that on a canvas, so there is no screenshot library. `SITE_URL` at

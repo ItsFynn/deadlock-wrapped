@@ -158,6 +158,18 @@ select option { color: #111; }
 .card p { margin: 10px 0 0; color: var(--paper); font-size: 1.15em; max-width: 24em; }
 .card p.dim { color: var(--muted); font-size: 1em; }
 .card b { color: var(--accent, var(--amber)); font-weight: 700; }
+.share {
+  position: absolute; z-index: 2; top: 26px; right: max(16px, 50% - 264px);
+  background: color-mix(in srgb, var(--ink) 70%, transparent); border: 1px solid var(--line); color: var(--paper);
+  font-size: .68em; font-weight: 600; letter-spacing: .2em; text-transform: uppercase; padding: 7px 12px 7px 14px;
+}
+.share:hover { border-color: var(--paper); }
+.summary .kicker { padding-right: 96px; }   /* a long name must not run under the share button */
+.toast {
+  position: fixed; z-index: 6; left: 50%; bottom: 60px; transform: translateX(-50%); max-width: calc(100% - 32px);
+  background: var(--ink-2); border: 1px solid var(--line); color: var(--paper); padding: 10px 16px; font-size: .82em; text-align: center;
+}
+.toast a { color: var(--amber); }
 .duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; margin-top: 18px; }
 .duo .big { font-size: clamp(4.2rem, 22vw, 8rem); margin: 6px 0 0; }
 .duo .lose { --accent: var(--red); }
@@ -372,7 +384,7 @@ const SUMMARY_LINES = 7;
  * out from the same set of matches. Move it forward to take in newer matches.
  */
 const DATA_UNTIL = Date.parse('2026-12-04T06:30:00Z') / 1000;
-const BUILD = '2026-12-04 11:06 UTC';   // shown on the last page, so it is clear which version is live
+const BUILD = '2026-12-04 11:08 UTC';   // shown on the last page, so it is clear which version is live
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -2055,7 +2067,7 @@ function buildStory(s) {
     h('h1', { style: 'font-family:var(--display);font-weight:400;font-size:2.4rem;line-height:1;margin:8px 0 0' }, 'Deadlock Wrapped'),
     sumlist,
     h('div', { class: 'actions' },
-      h('button', { class: 'btn', type: 'button', onclick: () => shareStory(s, status) }, 'Share'),
+      h('button', { class: 'btn', type: 'button', onclick: () => shareStory(s, status) }, 'Share all'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => saveShots(s, status) }, 'Save images'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => copyText(s, status) }, 'Copy text'),
       h('button', { class: 'btn ghost', type: 'button', onclick: reset }, 'Another player')),
@@ -2128,6 +2140,7 @@ function showStory(s) {
       if (!entry.isIntersecting) continue;
       const i = cards.indexOf(entry.target);
       [...ticks.children].forEach((t, j) => t.classList.toggle('on', j <= i));
+      for (const img of entry.target.querySelectorAll('img')) if (img.currentSrc || img.src) shotImage(img.currentSrc || img.src);
       // render the share images as the summary comes up, so that a tap on Share can open the sheet at once
       if (entry.target === parts.summary && s.deep.status !== 'running') prepareShots(s).catch(() => {});
       if (entry.target.classList.contains('seen')) continue;
@@ -2142,11 +2155,13 @@ function showStory(s) {
     ticks.replaceChildren(...cards.map(() => h('i')));
     cards.forEach((c, i) => {
       c.querySelector(':scope > .next')?.remove();
+      c.querySelector(':scope > .share')?.remove();
+      if (c !== parts.scan) c.append(h('button', { class: 'share', type: 'button', 'aria-label': 'Share this page', onclick: () => shareCard(s, c) }, 'Share'));
       if (i < cards.length - 1) {
         c.append(h('button', { class: 'next', type: 'button', onclick: () => cards[i + 1].scrollIntoView() }, i ? 'Next ↓' : 'Begin ↓'));
       }
     });
-    story.replaceChildren(ticks, ...cards);
+    story.replaceChildren(ticks, ...cards, ...story.querySelectorAll(':scope > .toast'));
     seen.disconnect();
     cards.forEach(c => seen.observe(c));
     if (keep) {
@@ -2395,7 +2410,7 @@ function paintCard(s, card, images) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   if (canSpace) ctx.letterSpacing = '5px';
   ctx.font = '600 28px ' + fonts.text;
-  if (!card.matches('.summary')) {
+  if (!card.matches('.summary:not(.lookup), .cover')) {
     ctx.fillStyle = muted;
     let who = s.name;
     const tail = ' · DEADLOCK WRAPPED ' + s.year;
@@ -2409,36 +2424,38 @@ function paintCard(s, card, images) {
   return canvas;
 }
 
-/** Every share card as a PNG file. */
-async function storyShots(s) {
+/** One card as a PNG file. */
+async function cardShot(s, card, label) {
   try { await document.fonts.ready; } catch (err) { /* draw with fallbacks */ }
-  const story = $('#story');
-  const cards = shareCards();
   const images = new Map();
-  await Promise.all(cards.flatMap(c => [...c.querySelectorAll('img')]).map(async img => {
+  await Promise.all([...card.querySelectorAll('img')].map(async img => {
     const src = img.currentSrc || img.src;
     if (src) images.set(src, await shotImage(src));
   }));
-  const files = [];
-  for (const [i, card] of cards.entries()) {
-    // cards further down have not played their entrance yet, and numbers may still be counting up
-    story.classList.add('shooting');
-    const unseen = !card.classList.contains('seen');
-    card.classList.add('seen');
-    const counts = [...card.querySelectorAll('[data-count]')].map(el => [el, el.textContent]);
-    for (const [el] of counts) el.textContent = fmt(Number(el.dataset.count)) + (el.dataset.suffix || '');
-    let canvas;
-    try { canvas = paintCard(s, card, images); }
-    finally {
-      for (const [el, was] of counts) el.textContent = was;
-      if (unseen) card.classList.remove('seen');
-      void card.offsetWidth;                // settle the styles before transitions are allowed again
-      story.classList.remove('shooting');
-    }
-    const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
-    if (!blob) throw new Error('This browser could not render the images.');
-    files.push(new File([blob], 'deadlock-wrapped-' + s.year + '-' + String(i + 1).padStart(2, '0') + '.png', { type: 'image/png' }));
+  // cards further down have not played their entrance yet, and numbers may still be counting up
+  const story = $('#story');
+  story.classList.add('shooting');
+  const unseen = !card.classList.contains('seen');
+  card.classList.add('seen');
+  const counts = [...card.querySelectorAll('[data-count]')].map(el => [el, el.textContent]);
+  for (const [el] of counts) el.textContent = fmt(Number(el.dataset.count)) + (el.dataset.suffix || '');
+  let canvas;
+  try { canvas = paintCard(s, card, images); }
+  finally {
+    for (const [el, was] of counts) el.textContent = was;
+    if (unseen) card.classList.remove('seen');
+    void card.offsetWidth;                // settle the styles before transitions are allowed again
+    story.classList.remove('shooting');
   }
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+  if (!blob) throw new Error('This browser could not render the image.');
+  return new File([blob], 'deadlock-wrapped-' + s.year + '-' + label + '.png', { type: 'image/png' });
+}
+
+/** Every share card as a PNG file. */
+async function storyShots(s) {
+  const files = [];
+  for (const [i, card] of shareCards().entries()) files.push(await cardShot(s, card, String(i + 1).padStart(2, '0')));
   return files;
 }
 
@@ -2493,30 +2510,58 @@ async function saveShots(s, status) {
   }
 }
 
+const shareText = s => 'My Deadlock Wrapped ' + s.year + ' ' + SITE_URL;
+const postOnX = s => h('a', { href: 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(shareText(s)), target: '_blank', rel: 'noopener' }, 'Post on X');
+
 /**
- * Hands every card, with a line of text and the link, to the device's share sheet (X, Instagram, ...).
- * A web page cannot post into those apps itself. Where the browser cannot share files, the images are
- * saved instead and a link opens a post on X with the text and the link filled in.
+ * Hands pictures, with a line of text and the link, to the device's share sheet (X, Instagram, ...).
+ * A web page cannot post into those apps itself. Where the browser cannot share files, `save` stores
+ * them instead and `say` offers a link that opens a post on X with the text and the link filled in.
  */
-async function shareStory(s, status) {
-  const text = 'My Deadlock Wrapped ' + s.year + ' ' + SITE_URL;
-  status.textContent = 'Rendering the images…';
-  let files;
-  try { files = await prepareShots(s); }
-  catch (err) { status.textContent = err.message || 'Could not render the images in this browser.'; return; }
-  const full = { files, text }, bare = { files };
+async function shareFiles(s, files, say, save) {
+  const full = { files, text: shareText(s) }, bare = { files };
   const data = navigator.canShare?.(full) ? full : navigator.canShare?.(bare) ? bare : null;
   if (data) {
-    try { await navigator.share(data); status.textContent = ''; return; }
+    try { await navigator.share(data); say(''); return; }
     catch (err) {
-      if (err.name === 'AbortError') { status.textContent = ''; return; }
-      // the tap that started this is spent once rendering took a while: the images are ready now
-      if (err.name === 'NotAllowedError') { status.textContent = 'Ready. Tap Share once more.'; return; }
+      if (err.name === 'AbortError') { say(''); return; }
+      // the tap that started this is spent once rendering took a while: the pictures are ready now
+      if (err.name === 'NotAllowedError') { say('Ready. Tap Share once more.'); return; }
     }
   }
-  download(await zipFiles(files), 'deadlock-wrapped-' + s.year + '.zip');
-  fill(status, fmt(files.length) + ' images saved. ',
-    h('a', { href: 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, 'Post on X'));
+  await save();
+  say(files.length === 1 ? 'Image saved. ' : fmt(files.length) + ' images saved. ', postOnX(s));
+}
+
+/** Share on the summary: every card. */
+async function shareStory(s, status) {
+  const say = (...kids) => fill(status, ...kids);
+  say('Rendering the images…');
+  let files;
+  try { files = await prepareShots(s); }
+  catch (err) { say(err.message || 'Could not render the images in this browser.'); return; }
+  await shareFiles(s, files, say, async () => download(await zipFiles(files), 'deadlock-wrapped-' + s.year + '.zip'));
+}
+
+/** Share on a card: that card alone. */
+async function shareCard(s, card) {
+  const label = card.matches('.cover') ? 'cover' : card.matches('.summary:not(.lookup)') ? 'summary'
+    : (card.querySelector('.kicker')?.textContent || 'card').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'card';
+  let file;
+  try { file = await cardShot(s, card, label); }
+  catch (err) { toast(err.message || 'Could not render the image in this browser.'); return; }
+  await shareFiles(s, [file], toast, () => download(file, file.name));
+}
+
+/** A short message over the story, for cards that have no status line of their own. */
+function toast(...kids) {
+  const story = $('#story');
+  let box = story.querySelector(':scope > .toast');
+  if (!box) { box = h('div', { class: 'toast', role: 'status' }); story.append(box); }
+  fill(box, ...kids);
+  box.hidden = !box.textContent;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { box.hidden = true; }, 8000);
 }
 
 /* ---------------- screens and flow ---------------- */
