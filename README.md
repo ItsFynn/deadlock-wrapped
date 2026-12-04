@@ -66,7 +66,8 @@ The thresholds are the constants at the top of the script (`HEADLINE_SCORE`, `HE
 | Items, deaths and killers, time dead, fastest death | `/v1/matches/metadata`, the player's own row |
 | Lobby comparisons, souls by source, first blood, MVP, awards, soul lead, rejuvenators, leavers, nemesis | `/v1/matches/metadata`, all twelve players of each match |
 | Most frequent teammate, most-met opponent | `/v1/players/{id}/mate-stats`, `/v1/players/{id}/enemy-stats` |
-| Solo ults, distance, pings, pauses | Full match records, `/v1/matches/{id}/metadata` |
+| Solo ults (on the player and by the player), ult that killed you most, distance, pings, pauses | Full match records, `/v1/matches/{id}/metadata` |
+| Lobby regular | Hero line-ups of every match, against `/v1/analytics/hero-stats` for all players |
 | Deadlock twin | Bracket pairing, see below |
 
 Some definitions:
@@ -84,6 +85,12 @@ Some definitions:
 - **Solo ult.** An enemy's ultimate was part of the damage that killed the player, and at least 90% of
   the damage that ultimate dealt to the player's team went to the player alone. The damage log is sampled
   every 3 minutes, so "that ultimate" means its damage within the same 3-minute slice.
+  The same test the other way round gives the hero the player solo-ulted most.
+- **Lobby regular.** The hero that was in the player's matches most often compared with how often it is
+  in anyone's: its share of the matches the player spent on another hero, against its share of all
+  matches in the same period for a player on another hero.
+- **Your build.** The item the player spent the most souls on while on their main hero, followed by the
+  hero's name.
 - **Distance.** The sum of the one-second position steps in the match record, at 0.0254 m per game unit,
   skipping jumps too fast to be travel (respawns and teleports).
 

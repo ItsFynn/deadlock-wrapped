@@ -365,6 +365,8 @@ const SHOT = {                             // share images: size, margins, and w
 };
 const YEAR = 2026;                        // the year being reviewed
 const TOP_ITEMS = 5;
+const REGULAR_MIN_MATCHES = 30;            // lobby regular: matches needed, and sightings of the hero
+const REGULAR_MIN_SEEN = 15;
 const PIE_HEROES = 3;                     // heroes with a slice of their own; the rest share one
 const PIE_OTHER = [75, 67, 58];            // the slice for every other hero
 const PIE_FALLBACK = [207, 195, 171];      // a hero the assets give no colour for
@@ -384,7 +386,7 @@ const SUMMARY_LINES = 7;
  * out from the same set of matches. Move it forward to take in newer matches.
  */
 const DATA_UNTIL = Date.parse('2026-12-04T06:30:00Z') / 1000;
-const BUILD = '2026-12-04 11:08 UTC';   // shown on the last page, so it is clear which version is live
+const BUILD = '2026-12-04 11:14 UTC';   // shown on the last page, so it is clear which version is live
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -590,9 +592,10 @@ async function gather(accountId, year, progress) {
 
   progress(0.91, 'Checking who you queue with and against');
   const met = { min_unix_timestamp: from, max_unix_timestamp: to, min_matches_played: 3 };
-  const [mates, foes] = await Promise.all([      // both are optional extras
+  const [mates, foes, picks] = await Promise.all([      // all optional extras
     api('/players/' + accountId + '/mate-stats', met, { emptyOn404: true }).catch(() => []),
     api('/players/' + accountId + '/enemy-stats', met, { emptyOn404: true }).catch(() => []),
+    api('/analytics/hero-stats', { min_unix_timestamp: from, max_unix_timestamp: to }, { emptyOn404: true }).catch(() => []),
   ]);
   mates.sort((a, b) => b.matches_played - a.matches_played);
   foes.sort((a, b) => b.matches_played - a.matches_played);
@@ -612,7 +615,7 @@ async function gather(accountId, year, progress) {
   };
 
   const stats = buildStats({
-    accountId, year, assets, history, mine, lobby,
+    accountId, year, assets, history, mine, lobby, picks,
     profile: profiles.get(accountId) || null,
     duo: duo && { ...duo, profile: names.get(duo.mate_id) || null }, rival,
     nemesis: person(killer), prey: person(prey),
@@ -1084,9 +1087,11 @@ function analyseSoloUlts(info, me, assets, tally) {
 
   // per slice and enemy: their ult's damage to this player, to this player's whole team, and its lethal part
   const slices = new Map();
+  const own = new Map();       // per slice: this player's ult damage to each enemy, to all of them, and its lethal part
   for (const dealer of matrix.damage_dealers || []) {
     const slot = dealer.dealer_player_slot || 0;
-    if (!slot || teamOf.get(slot) === me.team) continue;
+    const mine = slot === me.player_slot;
+    if (!slot || (!mine && teamOf.get(slot) === me.team)) continue;
     const ult = assets.heroes.get(heroOf.get(slot))?.items?.signature4;
     for (const source of dealer.damage_sources || []) {
       const index = source.source_details_index || 0;
@@ -1094,7 +1099,8 @@ function analyseSoloUlts(info, me, assets, tally) {
       if (names[index] !== ult || (type !== DAMAGE_STAT_TYPE && type !== LETHAL_STAT_TYPE)) continue;
       for (const hit of source.damage_to_players || []) {
         const target = hit.target_player_slot || 0;
-        if (!target || teamOf.get(target) !== me.team) continue;
+        // enemies' ults on this player's team, and this player's ult on theirs
+        if (!target || (teamOf.get(target) === me.team) === mine) continue;
         const series = hit.damage || [];      // cumulative, right-aligned to the sample times
         let before = 0;
         series.forEach((value, j) => {
@@ -1102,6 +1108,13 @@ function analyseSoloUlts(info, me, assets, tally) {
           const gained = value - before;
           before = value;
           if (gained <= 0 || k < 0) return;
+          if (mine) {
+            const row = own.get(k) || { toTeam: 0, to: new Map(), lethal: new Map() };
+            if (type === DAMAGE_STAT_TYPE) { row.toTeam += gained; row.to.set(target, (row.to.get(target) || 0) + gained); }
+            else row.lethal.set(target, (row.lethal.get(target) || 0) + gained);
+            own.set(k, row);
+            return;
+          }
           const key = k + '|' + slot;
           const row = slices.get(key) || { toMe: 0, toTeam: 0, lethal: 0 };
           if (type === DAMAGE_STAT_TYPE) { row.toTeam += gained; if (target === me.player_slot) row.toMe += gained; }
@@ -1123,9 +1136,24 @@ function analyseSoloUlts(info, me, assets, tally) {
     if (!row || !(row.lethal > 0) || counted.has(key)) continue;
     counted.add(key);
     tally.ultKills++;
-    if (row.toMe >= SOLO_SHARE * row.toTeam) {
-      const heroId = heroOf.get(slot);
-      tally.solo.set(heroId, (tally.solo.get(heroId) || 0) + 1);
+    const heroId = heroOf.get(slot);
+    tally.ultBy.set(heroId, (tally.ultBy.get(heroId) || 0) + 1);
+    if (row.toMe >= SOLO_SHARE * row.toTeam) tally.solo.set(heroId, (tally.solo.get(heroId) || 0) + 1);
+  }
+
+  // and the other way round: the enemies this player's ult killed
+  for (const p of players) {
+    if (p.team === me.team) continue;
+    const done = new Set();
+    for (const death of p.death_details || []) {
+      if ((death.killer_player_slot || 0) !== me.player_slot) continue;
+      let k = times.findIndex(t => t >= death.game_time_s);
+      if (k < 0) k = n - 1;
+      const row = own.get(k);
+      if (!row || !(row.lethal.get(p.player_slot) > 0) || done.has(k)) continue;
+      done.add(k);
+      tally.mine.ultKills++;
+      if ((row.to.get(p.player_slot) || 0) >= SOLO_SHARE * row.toTeam) tally.mine.solo.set(p.hero_id, (tally.mine.solo.get(p.hero_id) || 0) + 1);
     }
   }
 }
@@ -1177,7 +1205,8 @@ async function deepScan(s, onProgress) {
   const queue = [...s.matchIds];
   const versus = () => ({ total: 0, n: 0, below: 0, same: 0 });
   const tally = {
-    ultKills: 0, solo: new Map(), failed: 0, pauses: { mine: 0, others: 0, players: 0 },
+    ultKills: 0, solo: new Map(), ultBy: new Map(), mine: { ultKills: 0, solo: new Map() },
+    failed: 0, pauses: { mine: 0, others: 0, players: 0 },
     pings: { ...versus(), most: 0 }, distance: { ...versus(), matches: 0 },
   };
   deep.status = 'running'; deep.done = 0; deep.stop = false;
@@ -1199,10 +1228,13 @@ async function deepScan(s, onProgress) {
     }
   };
   await Promise.all(Array.from({ length: DEEP_PARALLEL }, worker));
-  const heroes = [...tally.solo].map(([id, count]) => ({ id, count, name: s.assets.heroes.get(id)?.name || 'Hero ' + id }))
+  const ranked = map => [...map].map(([id, count]) => ({ id, count, name: s.assets.heroes.get(id)?.name || 'Hero ' + id }))
     .sort((a, b) => b.count - a.count);
+  const sum = list => list.reduce((n, x) => n + x.count, 0);
+  const heroes = ranked(tally.solo), mine = ranked(tally.mine.solo);
   deep.result = {
-    heroes, total: heroes.reduce((sum, x) => sum + x.count, 0), ultKills: tally.ultKills,
+    heroes, total: sum(heroes), ultKills: tally.ultKills, ultBy: ranked(tally.ultBy),
+    mine: { heroes: mine, total: sum(mine), ultKills: tally.mine.ultKills },
     pings: tally.pings, distance: tally.distance, pauses: tally.pauses,
     scanned: deep.done - tally.failed, failed: tally.failed,
   };
@@ -1217,7 +1249,7 @@ const DAY_BLOCKS = [
 const blockOf = hour => (hour < 6 ? 3 : hour < 12 ? 0 : hour < 18 ? 1 : 2);
 const WEEKDAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
 
-function buildStats({ accountId, year, assets, history, mine, lobby, profile, duo, rival, nemesis, prey }) {
+function buildStats({ accountId, year, assets, history, mine, lobby, picks, profile, duo, rival, nemesis, prey }) {
   const heroName = id => assets.heroes.get(id)?.name || 'Hero ' + id;
   const record = () => ({ games: 0, wins: 0 });
   const note = (row, won) => { row.games++; row.wins += won ? 1 : 0; };
@@ -1235,7 +1267,7 @@ function buildStats({ accountId, year, assets, history, mine, lobby, profile, du
     longestMatch: 0, mostDeaths: 0, busiestDay: null, longestSitting: 0, favouriteHour: null, rank: null,
     hardest: null, easiest: null, bestAlly: null, victim: null, ownAbility: null,
     rival: rival || null, nemesis: nemesis || null, prey: prey || null,
-    items: [], soldItem: null,
+    items: [], soldItem: null, build: null, regular: null,
     afterLoss: record(), afterWin: record(), lateSitting: record(),
     blocks: DAY_BLOCKS.map(b => ({ name: b.name, ...record() })),
     weekdays: WEEKDAYS.map(name => ({ name, ...record() })),
@@ -1289,7 +1321,8 @@ function buildStats({ accountId, year, assets, history, mine, lobby, profile, du
   if (badges.length) s.rank = { first: badges[0], last: badges[badges.length - 1], peak: Math.max(...badges) };
 
   // The player's own rows: deaths, and what the souls went on.
-  const killers = new Map(), spent = new Map(), sold = new Map();
+  const killers = new Map(), spent = new Map(), sold = new Map(), spentOnMain = new Map();
+  const mainId = s.heroes[0]?.id;
   for (const m of mine) {
     const p = m.players?.[0];
     if (!p) continue;
@@ -1316,10 +1349,33 @@ function buildStats({ accountId, year, assets, history, mine, lobby, profile, du
       const row = spent.get(item.id) || { id: item.id, name: item.name, souls: 0, buys: 0 };
       row.souls += item.cost; row.buys++;
       spent.set(item.id, row);
+      if (p.hero_id === mainId) {
+        const onMain = spentOnMain.get(item.id) || { id: item.id, name: item.name, souls: 0, buys: 0 };
+        onMain.souls += item.cost; onMain.buys++;
+        spentOnMain.set(item.id, onMain);
+      }
       if (bought.sold_time_s > 0) sold.set(item.id, (sold.get(item.id) || 0) + 1);
     }
   }
   s.items = [...spent.values()].sort((a, b) => b.souls - a.souls || b.buys - a.buys);
+  // the item the main hero's souls went on most names the player's build
+  const signature = [...spentOnMain.values()].sort((a, b) => b.souls - a.souls || b.buys - a.buys)[0];
+  if (signature) s.build = { ...signature, heroId: mainId, hero: heroName(mainId) };
+
+  // the hero that turned up in this player's lobbies more than it does for players at large
+  const rows = (picks || []).reduce((n, x) => n + (x.matches || 0), 0);
+  if (rows && lobby.matches >= REGULAR_MIN_MATCHES) {
+    for (const x of picks) {
+      const seen = (lobby.allies.get(x.hero_id)?.games || 0) + (lobby.enemies.get(x.hero_id)?.games || 0);
+      const chances = lobby.matches - (s.heroes.find(hero => hero.id === x.hero_id)?.games || 0);   // matches the player was not on it
+      if (seen < REGULAR_MIN_SEEN || chances < REGULAR_MIN_MATCHES) continue;
+      const share = Math.min(1, x.matches * 12 / rows);             // of all matches, the share with this hero in them
+      const usual = (share * 11 / 12) / (1 - share / 12);            // the same, for a player who is on another hero
+      const ratio = seen / chances / usual;
+      if (!s.regular || ratio > s.regular.ratio) s.regular = { id: x.hero_id, name: heroName(x.hero_id), seen, chances, usual, ratio };
+    }
+  }
+
   const topSold = [...sold].sort((a, b) => b[1] - a[1])[0];
   if (topSold) s.soldItem = { name: assets.items.get(topSold[0]).name, count: topSold[1] };
 
@@ -1495,6 +1551,18 @@ function buildCatalog(s) {
           s.bestAlly && ['Best ally hero', s.bestAlly.name + ' · ' + rateOf(s.bestAlly)]] },
     });
   }
+  if (s.regular) {
+    const more = Math.round((s.regular.ratio - 1) * 100);
+    add({
+      id: 'regular', group: 'Fights', label: more > 0 ? 'In your lobbies more than usual' : 'In your lobbies most, against the usual',
+      value: s.regular.name + ' · ' + Math.abs(more) + '% ' + (more >= 0 ? 'more' : 'less') + ' often',
+      line: ['You had a ', B(s.regular.name), ' in your lobby ', B(more + '%'), ' more often than the average player'],
+      score: more >= 25 ? clamp(more / 100 * 1.2, 0, 0.7) * sure(L.matches, 60) : 0,
+      card: { hero: s.regular.id, kicker: 'Lobby regular', word: s.regular.name,
+        text: ['In your lobby ', B(more + '%'), ' more often than for the average player: ', B(pct(s.regular.seen, s.regular.chances) + '%'),
+          ' of your matches, against the usual ', B(Math.round(s.regular.usual * 100) + '%'), '.'] },
+    });
+  }
   if (s.easiest) add({ id: 'easiest', group: 'Fights', label: 'Easiest matchup', value: s.easiest.name + ' · ' + rateOf(s.easiest) });
   if (s.bestAlly) add({ id: 'ally', group: 'Fights', label: 'Best ally hero', value: s.bestAlly.name + ' · ' + rateOf(s.bestAlly) });
   const ult = s.ults[0];
@@ -1584,6 +1652,17 @@ function buildCatalog(s) {
 
   /* souls */
   if (s.items[0]) add({ id: 'item', group: 'Souls', label: 'Most souls spent on', value: s.items[0].name + ' · ' + fmt(s.items[0].souls) });
+  if (s.build) {
+    const art = s.assets.items.get(s.build.id);
+    add({
+      id: 'build', group: 'Souls', label: 'Your build', value: s.build.name + ' ' + s.build.hero,
+      line: ['Your build: ', B(s.build.name + ' ' + s.build.hero)],
+      score: s.build.buys >= 5 ? 0.4 : 0,
+      card: { icon: art?.shop_image_webp || art?.shop_image || art?.image_webp || art?.image, accent: accentFor(s, s.build.heroId),
+        kicker: 'Your build', word: s.build.name + ' ' + s.build.hero,
+        text: [B(fmt(s.build.souls)), ' souls on ' + s.build.name + ' as ' + s.build.hero + ', bought ', B(fmt(s.build.buys)), ' ' + plural(s.build.buys, 'time') + '.'] },
+    });
+  }
   if (s.soldItem) add({ id: 'sold', group: 'Souls', label: 'Item you sold most', value: s.soldItem.name + ' · ' + fmt(s.soldItem.count) });
   if (s.lobbyMatches) {
     add({
@@ -1595,6 +1674,8 @@ function buildCatalog(s) {
     });
   }
   const mineSum = L.sources.mine.reduce((a, b) => a + b, 0), lobbySum = L.sources.lobby.reduce((a, b) => a + b, 0);
+  const deniedSouls = L.sources.mine[SOUL_SOURCES.findIndex(([name]) => name === 'denies')];
+  if (mineSum > 0) add({ id: 'denied-souls', group: 'Souls', label: 'Souls denied', value: fmt(deniedSouls) });
   if (mineSum > 0 && lobbySum > 0) {
     const rows = SOUL_SOURCES.map(([name], i) => ({ name, mine: L.sources.mine[i] / mineSum, lobby: L.sources.lobby[i] / lobbySum }));
     const pc = v => Math.round(v * 100) + '%';
@@ -1729,14 +1810,28 @@ function buildCatalog(s) {
   const r = s.deep.result;
   if (r) {
     const top = r.heroes[0];
+    const ultOf = heroId => s.assets.abilities.get(s.assets.heroes.get(heroId)?.items?.signature4)?.name;
+    const ultKiller = r.ultBy[0] && (ultOf(r.ultBy[0].id) || 'Ultimate') + ' (' + r.ultBy[0].name + ') · ' + fmt(r.ultBy[0].count);
     add({
       id: 'solo', group: 'Fights', scan: true, label: 'Hero who solo-ulted you most', value: top ? top.name + ' · ' + fmt(top.count) : 'Nobody',
       line: top && ['The hero who solo-ulted you the most: ', B(top.name), ' (' + fmt(top.count) + ' ' + plural(top.count, 'time') + ')'],
       score: top && top.count >= 3 && r.total >= 5 ? clamp(0.6 + top.count / 40, 0, 0.92) : 0,
       card: top && { hero: top.id, kicker: 'The hero who solo-ulted you the most', word: top.name,
         text: [B(fmt(top.count)), ' ' + plural(top.count, 'time') + '. ', B(fmt(r.total)), ' ults were spent on you alone this year.'],
-        facts: r.heroes.slice(1, 4).map((x, i) => [['Runner-up', 'Third', 'Fourth'][i], x.name + ' · ' + fmt(x.count)]) },
+        facts: [...r.heroes.slice(1, 4).map((x, i) => [['Runner-up', 'Third', 'Fourth'][i], x.name + ' · ' + fmt(x.count)]),
+          ultKiller && ['Ult that killed you most', ultKiller]] },
     });
+    if (ultKiller) add({ id: 'ult-killer', group: 'Fights', scan: true, label: 'Ult that killed you most', value: ultKiller });
+    const mine = r.mine, prey = mine.heroes[0];
+    add({
+      id: 'my-solo', group: 'Fights', scan: true, label: 'Hero you solo-ulted most', value: prey ? prey.name + ' · ' + fmt(prey.count) : 'Nobody',
+      line: prey && ['You solo-ulted ', B(prey.name), ' ', B(fmt(prey.count)), ' ' + plural(prey.count, 'time')],
+      score: prey && prey.count >= 3 && mine.total >= 5 ? clamp(0.5 + prey.count / 40, 0, 0.88) : 0,
+      card: prey && { hero: prey.id, kicker: 'The hero you solo-ulted the most', word: prey.name,
+        text: [B(fmt(prey.count)), ' ' + plural(prey.count, 'time') + '. ', B(fmt(mine.total)), ' of your ', B(fmt(mine.ultKills)), ' ult kills went on one enemy alone.'],
+        facts: mine.heroes.slice(1, 4).map((x, i) => [['Runner-up', 'Third', 'Fourth'][i], x.name + ' · ' + fmt(x.count)]) },
+    });
+    if (mine.ultKills) add({ id: 'my-solos', group: 'Fights', scan: true, label: 'Your ults spent on one enemy', value: fmt(mine.total) + ' of ' + fmt(mine.ultKills) + ' ult kills' });
     add({ id: 'solos', group: 'Fights', scan: true, label: 'Ults spent on you alone', value: fmt(r.total) + ' of ' + fmt(r.ultKills) + ' ult kills' });
     if (r.distance.matches) {
       const km = r.distance.total * METRES_PER_UNIT / 1000, p = placeOf(r.distance), tag = p === null ? '' : standing(p);
