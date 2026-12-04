@@ -82,7 +82,7 @@ button { cursor: pointer; }
 .brand h1 span { display: block; color: var(--amber); }
 .brand p { color: var(--muted); margin: 18px auto 0; max-width: 24em; }
 form#lookup { margin-top: 34px; display: grid; gap: 12px; }
-.field { display: grid; grid-template-columns: 1fr 96px; gap: 10px; }
+.field { display: grid; }
 input[type=text], select {
   background: rgba(240, 230, 210, .06); border: 1px solid var(--line); border-radius: 2px;
   padding: 14px 14px; width: 100%; min-width: 0;
@@ -290,7 +290,6 @@ select.more { margin-top: 14px; text-align: left; padding: 12px 14px; }
       <div class="field">
         <input id="q" type="text" aria-label="Steam name, profile link or ID" placeholder="Steam name, profile link or ID" required
           autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="search">
-        <select id="year" aria-label="Year"></select>
       </div>
       <button class="btn" type="submit">Unwrap</button>
       <div class="hint">Works with your Steam display name, your custom URL name, a profile link or a SteamID64.</div>
@@ -345,6 +344,7 @@ const SHORT_MATCH_S = 25 * 60;
 const LONG_MATCH_S = 40 * 60;
 const MAX_TRAVEL_SPEED = 1600;       // game units per second; faster jumps are respawns and teleports
 const METRES_PER_UNIT = 0.0254;
+const YEAR = 2026;                        // the year being reviewed
 const TOP_ITEMS = 5;
 const PIE_HEROES = 3;                     // heroes with a slice of their own; the rest share one
 const PIE_TONES = ['#cfc3ab', '#9a8f7c', '#6f6658'];   // second, third and fourth pick, lighter = more matches
@@ -363,7 +363,7 @@ const SUMMARY_LINES = 7;
  * out from the same set of matches. Move it forward to take in newer matches.
  */
 const DATA_UNTIL = Date.parse('2026-12-04T06:30:00Z') / 1000;
-const BUILD = '2026-12-04 07:12 UTC';   // shown on the last page, so it is clear which version is live
+const BUILD = '2026-12-04 09:15 UTC';   // shown on the last page, so it is clear which version is live
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -2312,7 +2312,8 @@ function reset() {
   $('#q').focus();
 }
 
-async function run(accountId, year, name) {
+async function run(accountId, name) {
+  const year = YEAR;
   $('#loadname').textContent = name || 'One moment';
   $('#barfill').style.width = '0';
   $('#stage').textContent = '';
@@ -2324,10 +2325,10 @@ async function run(accountId, year, name) {
     });
     if (!stats.matches) {
       show('start');
-      setMessage('No standard matches on record for ' + stats.name + ' in ' + year + '. Try another year, or check the ID.');
+      setMessage('No standard matches on record for ' + stats.name + ' in ' + year + '. Check the name or ID.');
       return;
     }
-    const params = new URLSearchParams({ id: accountId, year });
+    const params = new URLSearchParams({ id: accountId });
     history.replaceState(null, '', location.pathname + '?' + params);
     showStory(stats);
   } catch (err) {
@@ -2341,7 +2342,6 @@ async function run(accountId, year, name) {
 
 async function onLookup(event) {
   event.preventDefault();
-  const year = Number($('#year').value);
   const parsed = parseInput($('#q').value);
   const ticket = ++searchTicket;        // anything still arriving from an earlier search is dropped
   $('#results').replaceChildren();
@@ -2351,7 +2351,7 @@ async function onLookup(event) {
       setMessage('That does not look like a valid Steam ID.');
       return;
     }
-    run(parsed.accountId, year);
+    run(parsed.accountId);
     return;
   }
   if (parsed.query.length < 2) { setMessage('Type at least two characters.'); return; }
@@ -2359,7 +2359,7 @@ async function onLookup(event) {
   const stale = () => ticket !== searchTicket || !$('#loading').hidden || !$('#story').hidden;
   const list = $('#results');
   const row = (p, note) => h('li', { 'data-id': p.account_id },
-    h('button', { type: 'button', onclick: () => run(p.account_id, year, p.personaname) },
+    h('button', { type: 'button', onclick: () => run(p.account_id, p.personaname) },
       p.avatarmedium ? h('img', { src: p.avatarmedium, alt: '', referrerpolicy: 'no-referrer' }) : h('span', { class: 'ava' }),
       h('span', { style: 'min-width:0' }, h('div', { class: 'nm' }, p.personaname),
         h('div', { class: 'sub' }, customUrlOf(p) ? '/id/' + customUrlOf(p) : 'ID ' + p.account_id)),
@@ -2371,7 +2371,7 @@ async function onLookup(event) {
   if (parsed.isLink) {
     const hit = await byUrl;
     if (stale()) return;
-    if (hit) { run(hit.account_id, year, hit.personaname); return; }
+    if (hit) { run(hit.account_id, hit.personaname); return; }
   }
   let found = [];
   try {
@@ -2403,16 +2403,11 @@ function customUrlOf(profile) {
 }
 
 function init() {
-  const thisYear = new Date().getUTCFullYear();
-  const yearSel = $('#year');
-  for (let y = thisYear; y >= 2024; y--) yearSel.append(h('option', { value: y }, y));
   $('#lookup').addEventListener('submit', onLookup);
 
   const params = new URLSearchParams(location.search);
   const id = Number(params.get('id'));
-  const year = Number(params.get('year'));
-  if (year >= 2024 && year <= thisYear) yearSel.value = year;
-  if (Number.isInteger(id) && id > 0 && id <= 4294967295) run(id, Number(yearSel.value));
+  if (Number.isInteger(id) && id > 0 && id <= 4294967295) run(id);
 }
 
 init();

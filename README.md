@@ -6,7 +6,8 @@ link or ID and it builds a swipeable story from public match data.
 
 It is one static file, `index.html`, with no build step and no API key: each visitor's browser calls the
 community API at [deadlock-api.com](https://deadlock-api.com) directly. A result can be linked with
-`?id=<account id>&year=<year>`. Only standard 6v6 ranked and unranked matches are counted.
+`?id=<account id>`. It covers 2026 (`YEAR` in the script); only standard 6v6 ranked and unranked matches
+are counted.
 
 ## Hosting
 
