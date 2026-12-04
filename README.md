@@ -23,11 +23,22 @@ record for `deadlockwrapped` pointing at `itsfynn.github.io`.
 3. Up to eight headline cards, picked for this player (see below).
 4. Up to three more from the background scan.
 5. The Deadlock twin.
-6. A summary to save as an image or copy as text: the top item, up to seven of the headlines shown, and
-   the twin.
+6. A summary (the top item, up to seven of the headlines shown, and the twin) with the share buttons.
 7. A last page with a menu of every stat, to look any one of them up.
 
 The last page also shows the version (`BUILD` in the script), to tell which build is live.
+
+## Sharing
+
+**Share** turns every card into a 1080 x 1350 picture (the summary first, then the story in order) and
+hands them, with a line of text and the site's address, to the device's share sheet, where X, Instagram
+and the rest take over. A web page cannot post into those apps itself. Where the browser cannot share
+files, the pictures are saved as a ZIP instead and a "Post on X" link opens a post with the text and
+address filled in. **Save images** always saves the ZIP. Each picture carries the site's address.
+
+The pictures are drawn by the page itself (`paintCard`): it reads where the browser put every word,
+image and line of a card and repeats that on a canvas, so there is no screenshot library. `SITE_URL` at
+the top of the script is the address printed on them.
 
 ## Picking the headlines
 

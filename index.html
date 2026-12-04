@@ -242,9 +242,11 @@ select.more { margin-top: 14px; text-align: left; padding: 12px 14px; }
 .versus td { color: var(--muted); }
 .note { color: #7d705e; font-size: .74em; margin-top: 18px; }
 .note a { color: inherit; }
+.note [role=status] a { color: var(--amber); }
 
 .card .in > * { opacity: 0; transform: translateY(14px); transition: opacity .5s ease, transform .5s ease; }
 .card.seen .in > * { opacity: 1; transform: none; }
+.shooting .card .in > * { transition: none !important; }
 .card.seen .in > :nth-child(2) { transition-delay: .08s; }
 .card.seen .in > :nth-child(3) { transition-delay: .16s; }
 .card.seen .in > :nth-child(4) { transition-delay: .24s; }
@@ -344,6 +346,11 @@ const SHORT_MATCH_S = 25 * 60;
 const LONG_MATCH_S = 40 * 60;
 const MAX_TRAVEL_SPEED = 1600;       // game units per second; faster jumps are respawns and teleports
 const METRES_PER_UNIT = 0.0254;
+const SITE_URL = 'https://deadlockwrapped.fynnternet.com';   // printed on share images and put in share text
+const SHOT = {                             // share images: size, margins, and what is left out of them
+  w: 1080, h: 1350, padX: 84, top: 150, bottom: 130, maxScale: 3.2,
+  skip: '.next, .actions, .note, .rays, .pending, select, button',
+};
 const YEAR = 2026;                        // the year being reviewed
 const TOP_ITEMS = 5;
 const PIE_HEROES = 3;                     // heroes with a slice of their own; the rest share one
@@ -365,7 +372,7 @@ const SUMMARY_LINES = 7;
  * out from the same set of matches. Move it forward to take in newer matches.
  */
 const DATA_UNTIL = Date.parse('2026-12-04T06:30:00Z') / 1000;
-const BUILD = '2026-12-04 10:20 UTC';   // shown on the last page, so it is clear which version is live
+const BUILD = '2026-12-04 11:06 UTC';   // shown on the last page, so it is clear which version is live
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -2048,7 +2055,8 @@ function buildStory(s) {
     h('h1', { style: 'font-family:var(--display);font-weight:400;font-size:2.4rem;line-height:1;margin:8px 0 0' }, 'Deadlock Wrapped'),
     sumlist,
     h('div', { class: 'actions' },
-      h('button', { class: 'btn', type: 'button', onclick: () => shareImage(s, status) }, 'Save image'),
+      h('button', { class: 'btn', type: 'button', onclick: () => shareStory(s, status) }, 'Share'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => saveShots(s, status) }, 'Save images'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => copyText(s, status) }, 'Copy text'),
       h('button', { class: 'btn ghost', type: 'button', onclick: reset }, 'Another player')),
     h('div', { class: 'note' }, status),
@@ -2120,6 +2128,8 @@ function showStory(s) {
       if (!entry.isIntersecting) continue;
       const i = cards.indexOf(entry.target);
       [...ticks.children].forEach((t, j) => t.classList.toggle('on', j <= i));
+      // render the share images as the summary comes up, so that a tap on Share can open the sheet at once
+      if (entry.target === parts.summary && s.deep.status !== 'running') prepareShots(s).catch(() => {});
       if (entry.target.classList.contains('seen')) continue;
       entry.target.classList.add('seen');
       if (!still) entry.target.querySelectorAll('[data-count]').forEach(countUp);
@@ -2157,6 +2167,8 @@ function showStory(s) {
     parts.scanPicks = s.scanPicks.map(e => statCard(s, e));
     s.renderSummary();
     mount(onScan ? parts.scanPicks[0] || parts.twin || parts.summary : at);
+    s.shots = null;                          // the cards changed, so the share images are stale
+    if (parts.summary.classList.contains('seen')) prepareShots(s).catch(() => {});
   };
 
   show('story');
@@ -2164,7 +2176,7 @@ function showStory(s) {
   story.scrollTop = 0;
   document.fonts?.ready.then(() => fitWords(story));
   if (!navigator.connection?.saveData) startDeepScan(s);
-  window.onresize = () => fitWords(story);
+  window.onresize = () => { fitWords(story); s.shots = null; };
 
   story.onkeydown = null;
   document.onkeydown = e => {
@@ -2206,104 +2218,305 @@ async function copyText(s, status) {
   }
 }
 
-async function shareImage(s, status) {
-  try { await document.fonts.ready; } catch (err) { /* draw with fallbacks */ }
-  const canvas = drawShareCard(s);
-  const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
-  if (!blob) { status.textContent = 'Could not render the image in this browser.'; return; }
-  const file = new File([blob], 'deadlock-wrapped-' + s.year + '.png', { type: 'image/png' });
-  if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; }
-    catch (err) { if (err.name === 'AbortError') return; }
-  }
-  const link = h('a', { href: URL.createObjectURL(blob), download: file.name });
-  document.body.append(link); link.click(); link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 4000);
-  status.textContent = 'Image saved.';
+/** The cards that become share images: the summary first, then the story in order. */
+function shareCards() {
+  const all = [...document.querySelectorAll('#story section.card')].filter(c => !c.matches('.cover, .solo, .lookup'));
+  const summary = all.find(c => c.matches('.summary'));
+  return summary ? [summary, ...all.filter(c => c !== summary)] : all;
 }
 
-function drawShareCard(s) {
-  const W = 1080, PAD = 84;
-  const css = getComputedStyle(document.documentElement);
-  const col = n => css.getPropertyValue(n).trim();
-  const display = css.getPropertyValue('--display'), text = css.getPropertyValue('--text');
-  const lines = summaryLines(s);
-  const size = 54, lead = 70, gap = 32;
+/** A copy of an image that a canvas may read back; null where the host does not allow it. */
+const shotImages = new Map();
+function shotImage(src) {
+  if (!shotImages.has(src)) {
+    shotImages.set(src, new Promise(resolve => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    }));
+  }
+  return shotImages.get(src);
+}
 
+/**
+ * Draws one card as a picture. The browser has already laid the card out, so this copies what is there:
+ * every word goes where the page put it, scaled up to fill the picture, on a freshly drawn background.
+ */
+function paintCard(s, card, images) {
+  const W = SHOT.w, H = SHOT.h;
   const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  const font = bold => (bold ? '700 ' : '400 ') + size + 'px ' + text;
-
-  // lay the lines out first so the card is exactly as tall as it needs to be
-  const laid = lines.map(line => {
-    const rows = [[]];
-    let x = 0;
-    for (const seg of line) {
-      ctx.font = font(seg.b);
-      for (const word of seg.t.split(/(\s+)/)) {
-        if (!word) continue;
-        const w = ctx.measureText(word).width;
-        if (x + w > W - PAD * 2 && word.trim() && x > 0) { rows.push([]); x = 0; }
-        if (!word.trim() && x === 0) continue;
-        rows[rows.length - 1].push({ word, b: seg.b, x });
-        x += w;
-      }
-    }
-    return rows;
-  });
-  const bodyH = laid.reduce((sum, rows) => sum + rows.length * lead + gap, 0);
-  const top = 520;
-  const H = Math.max(1350, top + bodyH + 150);
   canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  const css = getComputedStyle(document.documentElement);
+  const ink = css.getPropertyValue('--ink').trim(), paper = css.getPropertyValue('--paper').trim(), muted = css.getPropertyValue('--muted').trim();
+  const fonts = { display: css.getPropertyValue('--display'), text: css.getPropertyValue('--text') };
+  const accent = getComputedStyle(card.querySelector('.kicker') || card).color;
+  const canSpace = 'letterSpacing' in ctx;
 
-  ctx.fillStyle = col('--ink'); ctx.fillRect(0, 0, W, H);
+  // background: the page's rays and glow, in the card's own colour
+  ctx.fillStyle = ink; ctx.fillRect(0, 0, W, H);
   ctx.save();
   ctx.translate(W / 2, H + 260);
-  ctx.fillStyle = col('--amber'); ctx.globalAlpha = 0.05;
+  ctx.fillStyle = accent; ctx.globalAlpha = 0.06;
   for (let a = 0; a < 360; a += 9) {
     ctx.beginPath(); ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 1700, (a * Math.PI) / 180, ((a + 2.2) * Math.PI) / 180); ctx.fill();
+    ctx.arc(0, 0, 1900, (a * Math.PI) / 180, ((a + 2.2) * Math.PI) / 180); ctx.fill();
   }
   ctx.restore();
+  ctx.save();
   const glow = ctx.createRadialGradient(W / 2, H * 1.08, 0, W / 2, H * 1.08, H * 0.7);
-  glow.addColorStop(0, 'rgba(240,169,59,.26)'); glow.addColorStop(1, 'rgba(240,169,59,0)');
-  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = col('--amber'); ctx.globalAlpha = 0.5; ctx.lineWidth = 2;
-  ctx.strokeRect(36, 36, W - 72, H - 72); ctx.globalAlpha = 1;
+  glow.addColorStop(0, accent); glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.globalAlpha = 0.24; ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+  ctx.restore();
 
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = col('--amber');
-  ctx.font = '600 30px ' + text;
-  try { ctx.letterSpacing = '7px'; } catch (err) { /* older browsers */ }
-  ctx.fillText((s.year + ' IN REVIEW').toUpperCase(), PAD, 150);
-  try { ctx.letterSpacing = '0px'; } catch (err) { /* older browsers */ }
-  ctx.fillStyle = col('--paper');
-  ctx.font = '400 112px ' + display;
-  ctx.fillText('Deadlock', PAD, 254);
-  ctx.fillStyle = col('--amber');
-  ctx.fillText('Wrapped', PAD, 356);
-  ctx.fillStyle = col('--paper');
-  ctx.font = '600 46px ' + text;
-  let who = s.name;
-  while (ctx.measureText(who).width > W - PAD * 2 && who.length > 4) who = who.slice(0, -2);
-  ctx.fillText(who === s.name ? who : who + '…', PAD, 428);
+  const inner = card.querySelector('.in');
+  const kids = [...inner.children].filter(el => !el.matches(SHOT.skip) && el.getClientRects().length);
+  const boxes = kids.map(el => el.getBoundingClientRect());
+  const left = Math.min(...boxes.map(b => b.left)), top = Math.min(...boxes.map(b => b.top));
+  const wide = Math.max(...boxes.map(b => b.right)) - left, tall = Math.max(...boxes.map(b => b.bottom)) - top;
+  const roomW = W - SHOT.padX * 2, roomH = H - SHOT.top - SHOT.bottom;
+  const scale = Math.min(roomW / wide, roomH / tall, SHOT.maxScale);
+  const ox = (W - wide * scale) / 2, oy = SHOT.top + (roomH - tall * scale) / 2;
+  const X = x => ox + (x - left) * scale, Y = y => oy + (y - top) * scale;
 
-  let y = top;
-  for (const rows of laid) {
-    for (const row of rows) {
-      for (const piece of row) {
-        ctx.font = font(piece.b);
-        ctx.fillStyle = col(piece.b ? '--amber' : '--paper');
-        ctx.fillText(piece.word, PAD + piece.x, y);
-      }
-      y += lead;
+  const setFill = color => {          // false where the canvas does not understand the colour
+    ctx.fillStyle = '#010203'; ctx.fillStyle = color;
+    return ctx.fillStyle !== '#010203';
+  };
+  const visible = color => color && color !== 'transparent' && !/,\s*0\)$|\/\s*0\)$/.test(color);
+  const path = (x, y, w, h, r) => {
+    ctx.beginPath();
+    if (r > 0 && ctx.roundRect) ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); else ctx.rect(x, y, w, h);
+  };
+
+  const paintText = node => {
+    const raw = node.nodeValue;
+    if (!raw.trim()) return;
+    const cs = getComputedStyle(node.parentElement);
+    const size = parseFloat(cs.fontSize) * scale;
+    ctx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + size + 'px ' + cs.fontFamily;
+    if (!setFill(cs.color)) ctx.fillStyle = paper;
+    const spacing = parseFloat(cs.letterSpacing) || 0;
+    if (canSpace) ctx.letterSpacing = spacing * scale + 'px';
+    const upper = cs.textTransform === 'uppercase';
+    const cells = cs.fontVariantNumeric.includes('tabular');
+    const range = document.createRange();
+    const draw = (from, to, centred) => {
+      range.setStart(node, from); range.setEnd(node, to);
+      const r = range.getClientRects()[0];
+      if (!r || !r.width) return;
+      const str = upper ? raw.slice(from, to).toUpperCase() : raw.slice(from, to);
+      const m = ctx.measureText(str);
+      const up = m.fontBoundingBoxAscent ?? size * 0.8, down = m.fontBoundingBoxDescent ?? size * 0.2;
+      ctx.textAlign = centred ? 'center' : 'left';
+      ctx.fillText(str, X(centred ? r.left + (r.width - spacing) / 2 : r.left), Y(r.top) + (r.height * scale - up - down) / 2 + up);
+    };
+    for (const word of raw.matchAll(/\S+/g)) {
+      const from = word.index, to = from + word[0].length;
+      range.setStart(node, from); range.setEnd(node, to);
+      // a word sits on one line and is drawn whole; where it was broken across lines, where its digits
+      // sit in equal cells, or where letter spacing cannot be set, each character goes where the page put it
+      if (range.getClientRects().length === 1 && !cells && (canSpace || !spacing)) { draw(from, to, false); continue; }
+      let at = from;
+      for (const ch of word[0]) { draw(at, at + ch.length, true); at += ch.length; }
     }
-    y += gap;
+    ctx.textAlign = 'left';
+  };
+
+  const paintPie = svg => {
+    const r = svg.getBoundingClientRect();
+    const k = r.width * scale / 100;
+    ctx.save();
+    ctx.translate(X(r.left), Y(r.top)); ctx.scale(k, k);
+    ctx.strokeStyle = ink; ctx.lineWidth = 2 * scale / k; ctx.lineJoin = 'round';
+    for (const mark of svg.children) {
+      const shape = new Path2D(mark.getAttribute('d') || undefined);
+      if (mark.tagName.toLowerCase() === 'circle') shape.arc(50, 50, 49, 0, Math.PI * 2);
+      if (!setFill(getComputedStyle(mark).fill)) ctx.fillStyle = accent;
+      ctx.fill(shape); ctx.stroke(shape);
+    }
+    ctx.restore();
+  };
+
+  const paintBox = (el, cs) => {
+    const r = el.getBoundingClientRect();
+    const turned = cs.transform && cs.transform !== 'none' ? new DOMMatrixReadOnly(cs.transform) : null;
+    const angle = turned ? Math.atan2(turned.b, turned.a) : 0;
+    const w = (angle ? el.offsetWidth : r.width) * scale, h = (angle ? el.offsetHeight : r.height) * scale;
+    const px = n => parseFloat(cs[n]) * scale || 0;
+    const radius = cs.borderTopLeftRadius.endsWith('%') ? parseFloat(cs.borderTopLeftRadius) / 100 * w : px('borderTopLeftRadius');
+    ctx.save();
+    ctx.translate(X(r.left + r.width / 2), Y(r.top + r.height / 2));
+    ctx.rotate(angle);
+    const x = -w / 2, y = -h / 2;
+    if (visible(cs.backgroundColor) && setFill(cs.backgroundColor)) { path(x, y, w, h, radius); ctx.fill(); }
+    const sides = ['Top', 'Right', 'Bottom', 'Left'].map(side => ({ side, width: px('border' + side + 'Width'), color: cs['border' + side + 'Color'] }));
+    const drawn = sides.filter(b => b.width > 0 && cs['border' + b.side + 'Style'] !== 'none' && visible(b.color));
+    if (drawn.length === 4) {
+      ctx.strokeStyle = drawn[0].color; ctx.lineWidth = drawn[0].width;
+      path(x + drawn[0].width / 2, y + drawn[0].width / 2, w - drawn[0].width, h - drawn[0].width, radius); ctx.stroke();
+    } else {
+      for (const b of drawn) {
+        if (!setFill(b.color)) continue;
+        if (b.side === 'Top') ctx.fillRect(x, y, w, b.width);
+        if (b.side === 'Bottom') ctx.fillRect(x, y + h - b.width, w, b.width);
+        if (b.side === 'Left') ctx.fillRect(x, y, b.width, h);
+        if (b.side === 'Right') ctx.fillRect(x + w - b.width, y, b.width, h);
+      }
+    }
+    const img = el.tagName === 'IMG' ? images.get(el.currentSrc || el.src) : null;
+    if (img) {
+      const cx = x + px('borderLeftWidth') + px('paddingLeft'), cy = y + px('borderTopWidth') + px('paddingTop');
+      const cw = w - px('borderLeftWidth') - px('borderRightWidth') - px('paddingLeft') - px('paddingRight');
+      const ch = h - px('borderTopWidth') - px('borderBottomWidth') - px('paddingTop') - px('paddingBottom');
+      const fit = cs.objectFit === 'contain' ? Math.min(cw / img.naturalWidth, ch / img.naturalHeight) : Math.max(cw / img.naturalWidth, ch / img.naturalHeight);
+      const iw = img.naturalWidth * fit, ih = img.naturalHeight * fit;
+      const fromTop = /\s0(%|px)$/.test(cs.objectPosition);
+      ctx.beginPath(); ctx.rect(cx, cy, cw, ch); ctx.clip();
+      ctx.drawImage(img, cx + (cw - iw) / 2, fromTop ? cy : cy + (ch - ih) / 2, iw, ih);
+    }
+    ctx.restore();
+  };
+
+  const paint = node => {
+    if (node.nodeType === Node.TEXT_NODE) { paintText(node); return; }
+    if (node.nodeType !== Node.ELEMENT_NODE || node.matches(SHOT.skip)) return;
+    const cs = getComputedStyle(node);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return;
+    if (node.tagName.toLowerCase() === 'svg') { paintPie(node); return; }
+    paintBox(node, cs);
+    node.childNodes.forEach(paint);
+  };
+  kids.forEach(paint);
+
+  // whose it is, and where to get one
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  if (canSpace) ctx.letterSpacing = '5px';
+  ctx.font = '600 28px ' + fonts.text;
+  if (!card.matches('.summary')) {
+    ctx.fillStyle = muted;
+    let who = s.name;
+    const tail = ' · DEADLOCK WRAPPED ' + s.year;
+    while (ctx.measureText((who + tail).toUpperCase()).width > roomW && who.length > 4) who = who.slice(0, -2);
+    ctx.fillText(((who === s.name ? who : who + '…') + tail).toUpperCase(), SHOT.padX, 96);
   }
-  ctx.fillStyle = col('--muted');
-  ctx.font = '400 28px ' + text;
-  ctx.fillText('Fan project · data from deadlock-api.com', PAD, H - 84);
+  if (canSpace) ctx.letterSpacing = '2px';
+  ctx.fillStyle = paper; ctx.globalAlpha = 0.85;
+  ctx.fillText(SITE_URL.replace(/^https?:\/\//, ''), SHOT.padX, H - 64);
+  ctx.globalAlpha = 1;
   return canvas;
+}
+
+/** Every share card as a PNG file. */
+async function storyShots(s) {
+  try { await document.fonts.ready; } catch (err) { /* draw with fallbacks */ }
+  const story = $('#story');
+  const cards = shareCards();
+  const images = new Map();
+  await Promise.all(cards.flatMap(c => [...c.querySelectorAll('img')]).map(async img => {
+    const src = img.currentSrc || img.src;
+    if (src) images.set(src, await shotImage(src));
+  }));
+  const files = [];
+  for (const [i, card] of cards.entries()) {
+    // cards further down have not played their entrance yet, and numbers may still be counting up
+    story.classList.add('shooting');
+    const unseen = !card.classList.contains('seen');
+    card.classList.add('seen');
+    const counts = [...card.querySelectorAll('[data-count]')].map(el => [el, el.textContent]);
+    for (const [el] of counts) el.textContent = fmt(Number(el.dataset.count)) + (el.dataset.suffix || '');
+    let canvas;
+    try { canvas = paintCard(s, card, images); }
+    finally {
+      for (const [el, was] of counts) el.textContent = was;
+      if (unseen) card.classList.remove('seen');
+      void card.offsetWidth;                // settle the styles before transitions are allowed again
+      story.classList.remove('shooting');
+    }
+    const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+    if (!blob) throw new Error('This browser could not render the images.');
+    files.push(new File([blob], 'deadlock-wrapped-' + s.year + '-' + String(i + 1).padStart(2, '0') + '.png', { type: 'image/png' }));
+  }
+  return files;
+}
+
+/** Renders the share images once and keeps them until the story changes. */
+function prepareShots(s) {
+  if (!s.shots) s.shots = storyShots(s).catch(err => { s.shots = null; throw err; });
+  return s.shots;
+}
+
+/** A plain ZIP of the files, stored without compression (PNGs are compressed already). */
+async function zipFiles(files) {
+  const table = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n; });
+  const crc32 = bytes => { let c = -1; for (const b of bytes) c = table[(c ^ b) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
+  const record = (size, fill) => { const view = new DataView(new ArrayBuffer(size)); fill(view); return new Uint8Array(view.buffer); };
+  const parts = [], index = [];
+  let offset = 0;
+  for (const file of files) {
+    const data = new Uint8Array(await file.arrayBuffer()), name = new TextEncoder().encode(file.name), crc = crc32(data);
+    const common = (v, at) => {          // the fields the local header and the index entry share
+      v.setUint16(at, 20, true); v.setUint16(at + 2, 0x0800, true); v.setUint16(at + 4, 0, true);
+      v.setUint16(at + 6, 0, true); v.setUint16(at + 8, 0x21, true);
+      v.setUint32(at + 10, crc, true); v.setUint32(at + 14, data.length, true); v.setUint32(at + 18, data.length, true);
+      v.setUint16(at + 22, name.length, true); v.setUint16(at + 24, 0, true);
+    };
+    parts.push(record(30, v => { v.setUint32(0, 0x04034b50, true); common(v, 4); }), name, data);
+    const at = offset;
+    index.push(record(46, v => { v.setUint32(0, 0x02014b50, true); v.setUint16(4, 20, true); common(v, 6); v.setUint32(42, at, true); }), name);
+    offset += 30 + name.length + data.length;
+  }
+  const indexSize = index.reduce((n, p) => n + p.length, 0);
+  const end = record(22, v => {
+    v.setUint32(0, 0x06054b50, true); v.setUint16(8, files.length, true); v.setUint16(10, files.length, true);
+    v.setUint32(12, indexSize, true); v.setUint32(16, offset, true);
+  });
+  return new Blob([...parts, ...index, end], { type: 'application/zip' });
+}
+
+function download(blob, name) {
+  const link = h('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+}
+
+async function saveShots(s, status) {
+  status.textContent = 'Rendering the images…';
+  try {
+    const files = await prepareShots(s);
+    download(await zipFiles(files), 'deadlock-wrapped-' + s.year + '.zip');
+    status.textContent = fmt(files.length) + ' images saved.';
+  } catch (err) {
+    status.textContent = err.message || 'Could not render the images in this browser.';
+  }
+}
+
+/**
+ * Hands every card, with a line of text and the link, to the device's share sheet (X, Instagram, ...).
+ * A web page cannot post into those apps itself. Where the browser cannot share files, the images are
+ * saved instead and a link opens a post on X with the text and the link filled in.
+ */
+async function shareStory(s, status) {
+  const text = 'My Deadlock Wrapped ' + s.year + ' ' + SITE_URL;
+  status.textContent = 'Rendering the images…';
+  let files;
+  try { files = await prepareShots(s); }
+  catch (err) { status.textContent = err.message || 'Could not render the images in this browser.'; return; }
+  const full = { files, text }, bare = { files };
+  const data = navigator.canShare?.(full) ? full : navigator.canShare?.(bare) ? bare : null;
+  if (data) {
+    try { await navigator.share(data); status.textContent = ''; return; }
+    catch (err) {
+      if (err.name === 'AbortError') { status.textContent = ''; return; }
+      // the tap that started this is spent once rendering took a while: the images are ready now
+      if (err.name === 'NotAllowedError') { status.textContent = 'Ready. Tap Share once more.'; return; }
+    }
+  }
+  download(await zipFiles(files), 'deadlock-wrapped-' + s.year + '.zip');
+  fill(status, fmt(files.length) + ' images saved. ',
+    h('a', { href: 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, 'Post on X'));
 }
 
 /* ---------------- screens and flow ---------------- */
