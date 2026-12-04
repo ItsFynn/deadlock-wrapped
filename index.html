@@ -347,8 +347,10 @@ const METRES_PER_UNIT = 0.0254;
 const YEAR = 2026;                        // the year being reviewed
 const TOP_ITEMS = 5;
 const PIE_HEROES = 3;                     // heroes with a slice of their own; the rest share one
-const PIE_TONES = ['#cfc3ab', '#9a8f7c', '#6f6658'];   // second, third and fourth pick, lighter = more matches
-const PIE_OTHER = '#4b433a';
+const PIE_OTHER = [75, 67, 58];            // the slice for every other hero
+const PIE_FALLBACK = [207, 195, 171];      // a hero the assets give no colour for
+const PIE_MIN_GAP = 45;                    // how far apart two slice colours must be (distance in RGB)
+const PIE_SHADES = [0, 0.4, -0.35, 0.65, -0.55];   // tried in turn: as is, lighter, darker, ...
 const HEADLINE_SCORE = 0.3;          // a stat needs at least this score for a card of its own
 const HEADLINE_CARDS = 8;            // most headline cards picked from the quick stats
 const MIN_HEADLINE_CARDS = 4;        // small accounts still get this many, weaker headlines included
@@ -363,7 +365,7 @@ const SUMMARY_LINES = 7;
  * out from the same set of matches. Move it forward to take in newer matches.
  */
 const DATA_UNTIL = Date.parse('2026-12-04T06:30:00Z') / 1000;
-const BUILD = '2026-12-04 09:15 UTC';   // shown on the last page, so it is clear which version is live
+const BUILD = '2026-12-04 10:20 UTC';   // shown on the last page, so it is clear which version is live
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1777,30 +1779,43 @@ function summaryLines(s) {
 
 /* ---------------- story ---------------- */
 
-function accentFor(s, heroId) {
+/** A hero's colour from the game's UI, as [r, g, b], lifted where it is too dark for the near-black background. */
+function heroRgb(s, heroId) {
   const rgb = s.assets.heroes.get(heroId)?.colors?.ui;
   if (!rgb) return null;
-  // lift dark hero colours so they stay readable on the near-black background
   const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
   const lift = lum < 0.55 ? (0.55 - lum) / (1 - lum) : 0;
-  const c = rgb.map(v => Math.round(v + (255 - v) * lift));
-  return 'rgb(' + c.join(',') + ')';
+  return rgb.map(v => Math.round(v + (255 - v) * lift));
+}
+
+function accentFor(s, heroId) {
+  const c = heroRgb(s, heroId);
+  return c && 'rgb(' + c.join(',') + ')';
 }
 
 /**
- * The year's matches split by hero: the main in the card's accent, the next picks in fading neutrals,
- * everything else as one slice. Slices start at twelve o'clock and run clockwise in the legend's order.
+ * The year's matches split by hero, each slice in that hero's own colour and everything past the top
+ * picks as one neutral slice. Several heroes share a colour in the game, so a slice that would look like
+ * an earlier one gets a lighter or darker shade of its colour instead.
  */
 function heroSlices(s) {
   const named = s.heroes.slice(0, s.heroes.length <= PIE_HEROES + 1 ? PIE_HEROES + 1 : PIE_HEROES);
-  const slices = named.map((x, i) => ({
-    name: x.name, games: x.games, wins: x.wins,
-    color: i === 0 ? 'var(--accent, var(--amber))' : PIE_TONES[i - 1] || PIE_OTHER,
-  }));
+  const taken = [PIE_OTHER];
+  const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) >= PIE_MIN_GAP;
+  const shade = (rgb, by) => rgb.map(v => Math.round(by >= 0 ? v + (255 - v) * by : v * (1 + by)));
+  const colorOf = (heroId, first) => {
+    const base = heroRgb(s, heroId) || PIE_FALLBACK;
+    // the main keeps its colour as it is, since the whole card is tinted with it
+    const pick = first ? base
+      : PIE_SHADES.map(by => shade(base, by)).find(c => taken.every(t => apart(t, c))) || base;
+    taken.push(pick);
+    return 'rgb(' + pick.join(',') + ')';
+  };
+  const slices = named.map((x, i) => ({ name: x.name, games: x.games, wins: x.wins, color: colorOf(x.id, i === 0) }));
   const rest = s.heroes.slice(named.length);
   if (rest.length) {
     slices.push({
-      name: fmt(rest.length) + ' other heroes', color: PIE_OTHER,
+      name: fmt(rest.length) + ' other heroes', color: 'rgb(' + PIE_OTHER.join(',') + ')',
       games: rest.reduce((n, x) => n + x.games, 0), wins: rest.reduce((n, x) => n + x.wins, 0),
     });
   }

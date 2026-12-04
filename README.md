@@ -16,7 +16,8 @@ record for `deadlockwrapped` pointing at `itsfynn.github.io`.
 
 ## The story
 
-1. Cover, hours played, main hero (with a pie of the year's matches by hero: the top three and the rest).
+1. Cover, hours played, main hero (with a pie of the year's matches by hero: the top three, each in
+   that hero's colour from the game, and the rest).
 2. The five items the player spent the most souls on (price times purchases; an item built into a bigger
    one is counted in the bigger one).
 3. Up to eight headline cards, picked for this player (see below).
