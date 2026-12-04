@@ -194,6 +194,17 @@ select option { color: #111; }
 .facts li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: baseline; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
 .facts .k { color: var(--muted); }
 .facts .v { text-align: right; max-width: 13em; font-variant-numeric: tabular-nums; }
+.mainrow { display: flex; align-items: center; gap: 22px; margin-bottom: 22px; }
+.mainrow .portrait { margin-bottom: 0; flex: none; width: min(36%, 150px); }
+.pie { flex: 1 1 0; min-width: 0; max-width: 160px; height: auto; display: block; }
+.pie path, .pie circle { stroke: var(--ink); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.facts .sw { display: inline-block; width: .6em; height: .6em; border-radius: 2px; margin-right: .5em; }
+.facts.picks { margin-top: 14px; gap: 5px; font-size: .9em; }
+.facts.picks li { padding-bottom: 4px; }
+.facts.picks + .facts { margin-top: 5px; }
+.facts.picks .k { color: var(--paper); }
+.facts.picks .v { color: var(--muted); }
+.facts.picks .v b { color: var(--paper); font-weight: 600; }
 .facts.dense { margin-top: 14px; gap: 5px; font-size: .88em; }
 .facts.dense li { padding-bottom: 4px; }
 .facts.dense .v { max-width: 15em; }
@@ -239,9 +250,17 @@ select.more { margin-top: 14px; text-align: left; padding: 12px 14px; }
 .card.seen .in > :nth-child(4) { transition-delay: .24s; }
 .card.seen .in > :nth-child(n+5) { transition-delay: .32s; }
 @media (min-width: 900px) and (min-height: 760px) { body { font-size: 22px; } }
+@media (max-height: 820px) {
+  .mainrow .portrait { width: min(30%, 120px); }
+  .mainrow { margin-bottom: 16px; }
+  .pie { max-width: 130px; }
+}
 @media (max-height: 640px) {
   .card .in { padding: 40px 24px 56px; }
   .portrait { width: min(30%, 120px); margin-bottom: 14px; }
+  .mainrow .portrait { width: min(24%, 92px); margin-bottom: 0; }
+  .mainrow { margin-bottom: 12px; }
+  .pie { max-width: 104px; }
   .icon, .ava.lg { width: 76px; height: 76px; margin-bottom: 14px; }
   .icon { padding: 14px; }
   .big { font-size: clamp(3.6rem, 20vw, 6rem); }
@@ -327,6 +346,9 @@ const LONG_MATCH_S = 40 * 60;
 const MAX_TRAVEL_SPEED = 1600;       // game units per second; faster jumps are respawns and teleports
 const METRES_PER_UNIT = 0.0254;
 const TOP_ITEMS = 5;
+const PIE_HEROES = 3;                     // heroes with a slice of their own; the rest share one
+const PIE_TONES = ['#cfc3ab', '#9a8f7c', '#6f6658'];   // second, third and fourth pick, lighter = more matches
+const PIE_OTHER = '#4b433a';
 const HEADLINE_SCORE = 0.3;          // a stat needs at least this score for a card of its own
 const HEADLINE_CARDS = 8;            // most headline cards picked from the quick stats
 const MIN_HEADLINE_CARDS = 4;        // small accounts still get this many, weaker headlines included
@@ -341,7 +363,7 @@ const SUMMARY_LINES = 7;
  * out from the same set of matches. Move it forward to take in newer matches.
  */
 const DATA_UNTIL = Date.parse('2026-12-04T06:30:00Z') / 1000;
-const BUILD = '2026-12-04 07:09 UTC';   // shown on the last page, so it is clear which version is live
+const BUILD = '2026-12-04 07:12 UTC';   // shown on the last page, so it is clear which version is live
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1624,7 +1646,8 @@ function buildCatalog(s) {
     add({
       id: 'nemesis', group: 'Lobby', label: 'Player who killed you most', value: s.nemesis.name + ' · ' + fmt(s.nemesis.kills) + ' in ' + fmt(s.nemesis.matches) + ' ' + plural(s.nemesis.matches, 'match'),
       line: ['Your nemesis: ', B(s.nemesis.name), ' (' + fmt(s.nemesis.kills) + ' kills on you in ' + fmt(s.nemesis.matches) + ' ' + plural(s.nemesis.matches, 'match') + ')'],
-      score: s.nemesis.kills >= 6 ? clamp(0.45 + s.nemesis.kills / 50, 0, 0.9) : 0,
+      // one bad match against a stranger is not a nemesis, unless it was a massacre
+      score: s.nemesis.kills >= 6 && (s.nemesis.matches > 1 || s.nemesis.kills >= 10) ? clamp(0.45 + s.nemesis.kills / 50, 0, 0.9) : 0,
       card: { avatar: s.nemesis.avatar, accent: 'var(--red)', kicker: 'Your nemesis', word: s.nemesis.name,
         text: ['Killed you ', B(fmt(s.nemesis.kills)), ' ' + plural(s.nemesis.kills, 'time') + ' across ', B(fmt(s.nemesis.matches)),
           ' ' + plural(s.nemesis.matches, 'match') + ', more than any other player.'],
@@ -1764,6 +1787,51 @@ function accentFor(s, heroId) {
   return 'rgb(' + c.join(',') + ')';
 }
 
+/**
+ * The year's matches split by hero: the main in the card's accent, the next picks in fading neutrals,
+ * everything else as one slice. Slices start at twelve o'clock and run clockwise in the legend's order.
+ */
+function heroSlices(s) {
+  const named = s.heroes.slice(0, s.heroes.length <= PIE_HEROES + 1 ? PIE_HEROES + 1 : PIE_HEROES);
+  const slices = named.map((x, i) => ({
+    name: x.name, games: x.games, wins: x.wins,
+    color: i === 0 ? 'var(--accent, var(--amber))' : PIE_TONES[i - 1] || PIE_OTHER,
+  }));
+  const rest = s.heroes.slice(named.length);
+  if (rest.length) {
+    slices.push({
+      name: fmt(rest.length) + ' other heroes', color: PIE_OTHER,
+      games: rest.reduce((n, x) => n + x.games, 0), wins: rest.reduce((n, x) => n + x.wins, 0),
+    });
+  }
+  return slices;
+}
+
+function pieChart(slices) {
+  const svg = (tag, attrs, ...kids) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    el.append(...kids);
+    return el;
+  };
+  const total = slices.reduce((n, x) => n + x.games, 0);
+  const tip = x => svg('title', {}, x.name + ': ' + fmt(x.games) + ' ' + plural(x.games, 'match') + ' (' + pct(x.games, total) + '%)');
+  const point = turn => [50 + 49 * Math.sin(turn * 2 * Math.PI), 50 - 49 * Math.cos(turn * 2 * Math.PI)].map(v => v.toFixed(2)).join(' ');
+  let from = 0;
+  const marks = slices.filter(x => x.games > 0).map(x => {
+    const share = x.games / total, to = from + share;
+    const mark = share > 0.999
+      ? svg('circle', { cx: 50, cy: 50, r: 49, fill: x.color }, tip(x))
+      : svg('path', { fill: x.color, d: 'M50 50 L' + point(from) + ' A49 49 0 ' + (share > 0.5 ? 1 : 0) + ' 1 ' + point(to) + ' Z' }, tip(x));
+    from = to;
+    return mark;
+  });
+  return svg('svg', {
+    class: 'pie', viewBox: '0 0 100 100', role: 'img',
+    'aria-label': 'Matches by hero: ' + slices.map(x => x.name + ' ' + pct(x.games, total) + '%').join(', '),
+  }, ...marks);
+}
+
 function heroPortrait(s, heroId) {
   const img = s.assets.heroes.get(heroId)?.images;
   const src = img?.icon_hero_card_webp || img?.icon_hero_card;
@@ -1873,18 +1941,20 @@ function buildStory(s) {
     const regulars = s.heroes.filter(x => x.games >= Math.max(3, Math.ceil(s.matches * 0.02)))
       .sort((a, b) => b.wins / b.games - a.wins / a.games || b.games - a.games);
     const best = regulars[0], worst = regulars[regulars.length - 1];
+    const slices = heroSlices(s);
     parts.head.push(section({ accent: accentFor(s, main.id) },
-      heroPortrait(s, main.id),
+      h('div', { class: 'mainrow' }, heroPortrait(s, main.id), slices.length > 1 && pieChart(slices)),
       h('div', { class: 'kicker' }, 'Your main'),
       h('div', { class: 'big word' }, main.name),
       h('p', null, h('b', null, fmt(main.games)), ' matches, ', h('b', null, pct(main.wins, main.games) + '%'), ' won. You played ',
         h('b', null, fmt(s.heroes.length)), s.heroes.length === 1 ? ' hero in all.' : ' different heroes in all.'),
+      slices.length > 1 && h('ul', { class: 'facts picks' }, slices.map(x => h('li', null,
+        h('span', { class: 'k' }, h('i', { class: 'sw', style: 'background:' + x.color }), x.name),
+        h('span', { class: 'v' }, h('b', null, pct(x.games, s.matches) + '%'), ' · ' + rateOf(x))))),
       facts([
-        s.heroes[1] && ['Second pick', s.heroes[1].name + ' · ' + rateOf(s.heroes[1])],
-        s.heroes[2] && ['Third pick', s.heroes[2].name + ' · ' + rateOf(s.heroes[2])],
         regulars.length > 1 && ['Best win rate', best.name + ' · ' + rateOf(best)],
         regulars.length > 1 && ['Worst win rate', worst.name + ' · ' + rateOf(worst)],
-      ])));
+      ], 'dense')));
   }
 
   if (s.items.length) {

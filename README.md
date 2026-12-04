@@ -15,7 +15,7 @@ record for `deadlockwrapped` pointing at `itsfynn.github.io`.
 
 ## The story
 
-1. Cover, hours played, main hero.
+1. Cover, hours played, main hero (with a pie of the year's matches by hero: the top three and the rest).
 2. The five items the player spent the most souls on (price times purchases; an item built into a bigger
    one is counted in the bigger one).
 3. Up to eight headline cards, picked for this player (see below).
@@ -38,7 +38,8 @@ Scores come from how far the player is from normal:
   was out-done by, at least 85% of them. At most three of these are shown.
 - Shares (souls by source, deaths on the enemy half of the map) are compared with the lobby's share.
 - Counts and people (nemesis, leavers, MVPs, comebacks, streaks, rank) are scored on size, and scaled
-  down when there are few matches.
+  down when there are few matches. A nemesis needs at least six kills on the player, across more than one match
+  or ten or more in total.
 
 The thresholds are the constants at the top of the script (`HEADLINE_SCORE`, `HEADLINE_CARDS`, ...).
 
