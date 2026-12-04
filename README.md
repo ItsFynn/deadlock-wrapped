@@ -21,13 +21,16 @@ record for `deadlockwrapped` pointing at `itsfynn.github.io`.
 3. Up to eight headline cards, picked for this player (see below).
 4. Up to three more from the background scan.
 5. The Deadlock twin.
-6. Every stat, as a list.
-7. A summary to save as an image or copy as text.
+6. A summary to save as an image or copy as text: the top item, up to seven of the headlines shown, and
+   the twin.
+7. A last page with a menu of every stat, to look any one of them up.
+
+The last page also shows the version (`BUILD` in the script), to tell which build is live.
 
 ## Picking the headlines
 
 Every stat goes into one catalogue (`buildCatalog`) with a score from 0 to 1 for how much of a headline
-it is for this player. The highest scores get a card; everything is in the list at the end either way.
+it is for this player. The highest scores get a card; the rest can be opened from the menu on the last page.
 Scores come from how far the player is from normal:
 
 - Numbers every player has (damage, last hits, accuracy, parries, crates broken and so on) are compared
@@ -48,7 +51,7 @@ The thresholds are the constants at the top of the script (`HEADLINE_SCORE`, `HE
 | Lobby comparisons, souls by source, first blood, MVP, awards, soul lead, rejuvenators, leavers, nemesis | `/v1/matches/metadata`, all twelve players of each match |
 | Most frequent teammate, most-met opponent | `/v1/players/{id}/mate-stats`, `/v1/players/{id}/enemy-stats` |
 | Solo ults, distance, pings, pauses | Full match records, `/v1/matches/{id}/metadata` |
-| Deadlock twin | Similarity search, see below |
+| Deadlock twin | Bracket pairing, see below |
 
 Some definitions:
 
@@ -88,16 +91,24 @@ requests a minute per visitor and marked as deprecated by the API, so that part 
 
 ## Deadlock twin
 
-The twin is the most similar player that can be found with a handful of requests:
+Twins are mutual: if B is A's twin, A is B's twin. That holds because players are paired inside a
+bracket that every member works out identically, rather than each player searching around themselves:
 
-1. Take the 600 players closest in number of matches on the same main hero
-   (`/v1/analytics/scoreboards/players`, sorted by matches above and below the player's own count).
-2. Fetch every hero they played that year (`/v1/players/hero-stats`) and score each one from 0 to 1:
-   50% hero mix (the share of matches spent on the same heroes in the same proportions), 20% win rates on
-   shared heroes, 15% kills, deaths and assists per match, 15% number of matches.
-3. Look up country (Steam profile) and server region for the 40 best. Someone from another country, or
-   another server region when a country is unknown, is preferred if they score within 5 points of the best.
+1. Main hero: the hero with the most matches that year (then most wins, then lowest hero id).
+2. Band: a fixed range of match counts on that hero (`twinBand`: single counts at the low end, about 10%
+   wide further up).
+3. Block: the players of that hero and band, ordered by average net worth per match
+   (`/v1/analytics/scoreboards/players`), are cut into blocks of 800. Players with exactly the same value
+   stay in the block where their run of equal values starts.
+4. Of the block, only players whose own main hero is this hero are kept. That is the bracket.
+5. Every pair in the bracket is scored from 0 to 1: 50% hero mix (the share of matches spent on the same
+   heroes in the same proportions), 20% win rates on shared heroes, 15% kills, deaths and assists per
+   match, 15% number of matches. A pair from two different known countries gets 0.05 on top.
+6. Pairs are taken from the most similar down, skipping any pair with a player who is already paired.
+   The pair containing the viewer is their twin.
 
-It is the closest of that pool, not of every Deadlock player, and it is not guaranteed to be mutual.
+A bracket with an odd number of players leaves one without a twin, and a player alone in a bracket has
+none; the twin card is then left out. Mutuality relies on every visitor getting the same data, which is
+what `DATA_UNTIL` is for: moving it forward can change the pairs.
 
 Fan project, not affiliated with Valve.

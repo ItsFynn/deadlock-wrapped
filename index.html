@@ -152,13 +152,13 @@ select option { color: #111; }
 .big {
   font-family: var(--display); color: var(--accent, var(--amber));
   font-size: clamp(4.6rem, 25vw, 9.5rem); line-height: .95; margin: 14px 0 6px;
-  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.big.word { font-size: clamp(3rem, 15vw, 5.6rem); line-height: 1.02; overflow-wrap: normal; }
+.big.word { font-size: clamp(3rem, 15vw, 5.6rem); line-height: 1.02; white-space: normal; overflow-wrap: normal; }
 .card p { margin: 10px 0 0; color: var(--paper); font-size: 1.15em; max-width: 24em; }
 .card p.dim { color: var(--muted); font-size: 1em; }
-.card b, .sumlist b { color: var(--accent, var(--amber)); font-weight: 700; }
-.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 18px; }
+.card b { color: var(--accent, var(--amber)); font-weight: 700; }
+.duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; margin-top: 18px; }
 .duo .big { font-size: clamp(4.2rem, 22vw, 8rem); margin: 6px 0 0; }
 .duo .lose { --accent: var(--red); }
 .duo .lbl { font-weight: 600; letter-spacing: .18em; text-transform: uppercase; font-size: .78em; color: var(--muted); }
@@ -186,8 +186,6 @@ select option { color: #111; }
 }
 .cover h1 span { display: block; color: var(--amber); }
 .cover .who { font-size: 1.5em; font-weight: 600; margin-top: 4px; overflow-wrap: anywhere; }
-.sumlist { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 9px; font-size: 1.12em; }
-.sumlist li { text-wrap: pretty; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
 .actions .btn { flex: 1 1 auto; padding: 12px 14px; font-size: .86em; }
 .card .bar { margin-top: 20px; }
@@ -215,11 +213,21 @@ select option { color: #111; }
 .items .v { font-family: var(--display); color: var(--amber); font-size: 1.12em; text-align: right; font-variant-numeric: tabular-nums; }
 .items .sub { color: var(--muted); font-size: .8em; }
 .items .sub.r { text-align: right; }
+.summary .facts .v { color: var(--amber); font-weight: 600; }
+.card p.pending { font-size: .85em; }
+.sumlist { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 9px; font-size: 1.12em; }
+.sumlist li { text-wrap: pretty; }
 .sumlist .pending { color: var(--muted); font-size: .9em; }
+select.more { margin-top: 14px; text-align: left; padding: 12px 14px; }
+.extra { margin-top: 12px; }
+.extra:empty { display: none; }
+.extra .val { font-family: var(--display); color: var(--amber); font-size: 1.7em; line-height: 1.15; margin-top: 4px; overflow-wrap: anywhere; }
 .versus { border-collapse: collapse; width: 100%; max-width: 24em; margin-top: 18px; font-variant-numeric: tabular-nums; }
 .versus th, .versus td { text-align: right; padding: 6px 0 6px 12px; border-bottom: 1px solid var(--line); font-weight: 400; white-space: nowrap; }
 .versus th:first-child { text-align: left; padding-left: 0; white-space: normal; }
-.versus thead th { color: var(--accent, var(--amber)); font-size: .74em; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; }
+.versus thead th:first-child { white-space: nowrap; }
+@media (max-width: 380px) { .versus { font-size: .86em; } .versus th, .versus td { padding-left: 8px; } }
+.versus thead th { color: var(--accent, var(--amber)); font-size: .74em; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
 .versus td { color: var(--muted); }
 .note { color: #7d705e; font-size: .74em; margin-top: 18px; }
 .note a { color: inherit; }
@@ -295,10 +303,13 @@ const NORMAL_GAME_MODE = 1;          // match-history: 1 = normal 6v6, 4 = stree
 const COUNTED_MATCH_MODES = [1, 4];  // match-history: 1 = unranked, 4 = ranked
 const LOBBY_CHUNK = 40;
 const LOBBY_PARALLEL = 3;
-const TWIN_POOL = 600;               // players nearest to you in matches on your main hero
-const TWIN_SHORTLIST = 40;           // best scores, looked up for name, country and server region
-const TWIN_ABROAD_MARGIN = 0.05;     // how much similarity a twin from elsewhere may give up to be preferred
 const TWIN_WEIGHTS = { heroes: 0.5, wins: 0.2, kda: 0.15, volume: 0.15 };
+const TWIN_SORT = 'avg_net_worth_per_match';   // orders a band of players with next to no ties
+const TWIN_BLOCK = 800;              // players per bracket before the main-hero filter
+const TWIN_TIE_PAD = 200;            // extra ranks read past a block for players tied with its last one
+const TWIN_PAGE = 10000;             // most scoreboard rows one request returns
+const TWIN_IDS_PER_REQUEST = 500;
+const TWIN_ABROAD_BONUS = 0.05;      // head start for a pair from two different countries
 const SITTING_GAP_S = 30 * 60;       // matches started within this long of the last one ending are one sitting
 const DEEP_PARALLEL = 4;
 const DEEP_SPACING_MS = 125;         // stays under the API's 100 requests per 10 s for full match records
@@ -321,15 +332,16 @@ const HEADLINE_CARDS = 8;            // most headline cards picked from the quic
 const MIN_HEADLINE_CARDS = 4;        // small accounts still get this many, weaker headlines included
 const MAX_VERSUS_CARDS = 3;          // most "you against the lobby" cards among the headlines
 const SCAN_CARDS = 3;                // most headline cards added by the background scan
+const STAT_GROUPS = ['Year', 'Fights', 'Deaths', 'Souls', 'Lobby'];
+// the summary's fixed part: the same stats, in this order, for every player
 const SUMMARY_LINES = 7;
-const LIST_GROUPS = ['Year', 'Fights', 'Deaths', 'Souls', 'Lobby'];
-const LIST_ROWS = 14;
 
 /**
  * Only matches that started before this moment are counted, so everyone's numbers (and twins) are worked
  * out from the same set of matches. Move it forward to take in newer matches.
  */
 const DATA_UNTIL = Date.parse('2026-12-04T06:30:00Z') / 1000;
+const BUILD = '2026-12-04 06:54 UTC';   // shown on the last page, so it is clear which version is live
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -547,7 +559,7 @@ async function gather(accountId, year, progress) {
   const killer = top(lobby.killersBy), prey = top(lobby.victimsBy);
   const names = await fetchProfiles([...new Set([duo?.mate_id, foe?.enemy_id, killer?.[0], prey?.[0]].filter(Boolean))]);
   const person = entry => entry && {
-    id: entry[0], kills: entry[1],
+    id: entry[0], kills: entry[1], matches: lobby.metFoe.get(entry[0]) || 0,
     name: names.get(entry[0])?.personaname || 'Player ' + entry[0],
     avatar: names.get(entry[0])?.avatarfull || null,
   };
@@ -572,7 +584,15 @@ async function gather(accountId, year, progress) {
   return stats;
 }
 
-/* ---------------- twin: the most similar player ---------------- */
+/* ---------------- twin: a mutual pairing ---------------- */
+
+/**
+ * Twins are worked out so that they are mutual: if B is A's twin, A is B's twin, and nobody else's.
+ * Every player belongs to exactly one bracket, which the API lists identically for all its members:
+ * same main hero, same band of matches on it, and the same block of the band when it is ordered by
+ * average net worth. Inside a bracket, the two most similar players are paired, then the next two most
+ * similar of those left, and so on. Anyone in the bracket gets the same pairs from the same list.
+ */
 
 /** 0..1 similarity of two players, each { heroes: Map(id -> { games, wins }), games, kills, deaths, assists }. */
 function similarity(a, b) {
@@ -603,28 +623,19 @@ function countryName(code) {
   try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) || code; } catch (err) { return code; }
 }
 
-/**
- * Looks for the player most like this one: takes the players closest in matches on the same main hero,
- * compares hero mix, win rates on shared heroes, K/D/A and match count, and prefers someone from
- * another country (or server region) when they are nearly as similar as the best match.
- */
-async function findTwin(s, from, to, ownProfile) {
-  const main = s.heroes[0];
-  if (!main) return null;
-  const range = { min_unix_timestamp: from, max_unix_timestamp: to };
-  const board = (direction, bounds) => api('/analytics/scoreboards/players', {
-    hero_id: main.id, sort_by: 'matches', sort_direction: direction, ...bounds, ...range, limit: TWIN_POOL / 2,
-  }, { emptyOn404: true });
-  const [above, below] = await Promise.all([
-    board('asc', { min_matches: main.games }),
-    board('desc', { min_matches: 1, max_matches: main.games }),
-  ]);
-  const pool = [...new Set([...above, ...below].map(e => e.account_id))].filter(id => id !== s.accountId);
-  if (!pool.length) return null;
+/** The band of matches on the main hero a count falls in: one count per band at first, about 10% wide further up. */
+function twinBand(matches) {
+  for (let lo = 1; ; ) {
+    const width = Math.max(1, Math.floor(lo / 10));
+    if (matches < lo + width) return [lo, lo + width - 1];
+    lo += width;
+  }
+}
 
-  const rows = await api('/players/hero-stats', { account_ids: pool, ...range }, { emptyOn404: true });
+/** Players from hero-stats rows, built in a fixed order so everyone computes the same numbers from them. */
+function twinPlayers(rows) {
   const players = new Map();
-  for (const r of rows) {
+  for (const r of [...rows].sort((a, b) => a.account_id - b.account_id || a.hero_id - b.hero_id)) {
     if (!(r.matches_played > 0)) continue;
     const p = players.get(r.account_id) || { id: r.account_id, heroes: new Map(), games: 0, wins: 0, kills: 0, deaths: 0, assists: 0 };
     p.heroes.set(r.hero_id, { games: r.matches_played, wins: r.wins });
@@ -632,40 +643,129 @@ async function findTwin(s, from, to, ownProfile) {
     p.kills += r.kills; p.deaths += r.deaths; p.assists += r.assists;
     players.set(r.account_id, p);
   }
-  const me = {
-    heroes: new Map(s.heroes.map(x => [x.id, x])), games: s.matches,
-    kills: s.kills, deaths: s.deaths, assists: s.assists,
-  };
-  const ranked = [...players.values()].map(p => ({ ...p, ...similarity(me, p) }))
-    .sort((a, b) => b.score - a.score).slice(0, TWIN_SHORTLIST);
-  if (!ranked.length) return null;
+  return players;
+}
 
-  const ids = ranked.map(p => p.id);
-  const [profiles, regionRows] = await Promise.all([
-    fetchProfiles(ids),
-    api('/players/region', { account_ids: [...ids, s.accountId] }, { emptyOn404: true }).catch(() => []),
-  ]);
-  const regions = new Map(regionRows.map(r => [r.account_id, r.region]));
-  const myCountry = ownProfile?.countrycode || null;
-  const myRegion = regions.get(s.accountId) || null;
-  const elsewhere = p => {
-    const country = profiles.get(p.id)?.countrycode;
-    if (myCountry && country) return country !== myCountry;
-    const region = regions.get(p.id);
-    return Boolean(myRegion && region && region !== myRegion);
-  };
-  const pick = ranked.find(p => elsewhere(p) && p.score >= ranked[0].score - TWIN_ABROAD_MARGIN) || ranked[0];
+/** Most matches; then most wins; then the lower hero id. */
+function mainHeroOf(player) {
+  let best = null;
+  for (const [id, x] of player.heroes) {
+    if (!best || x.games > best.games || (x.games === best.games && (x.wins > best.wins || (x.wins === best.wins && id < best.id)))) {
+      best = { id, games: x.games, wins: x.wins };
+    }
+  }
+  return best ? best.id : null;
+}
 
+/**
+ * The scoreboard rows of this player's block of a band. Blocks are cut every TWIN_BLOCK ranks; players
+ * with exactly equal values go to the block their run of equal values starts in, so the order the API
+ * happens to list ties in does not matter.
+ */
+async function twinBlock(board, band, accountId, value) {
+  const slice = (start, limit) => board({ ...band, start, limit });
+  let rows = await slice(1, TWIN_PAGE);
+  if (rows.length === TWIN_PAGE && !(rows[rows.length - 1].value < value)) {
+    // further down a long band: close in on the right ranks with single-row probes
+    let above = rows.filter(r => r.value > value).pop()?.rank || 1, below = null;
+    for (let at = TWIN_PAGE * 2; below === null && at < 1e8; at *= 2) {
+      const [row] = await slice(at, 1);
+      if (!row || row.value < value) below = at; else if (row.value > value) above = at;
+    }
+    for (let round = 0; round < 8 && below - above > TWIN_PAGE / 2; round++) {
+      const cuts = [1, 2, 3, 4].map(i => Math.round(above + (below - above) * i / 5));
+      const probes = await Promise.all(cuts.map(c => slice(c, 1)));
+      cuts.forEach((cut, i) => {
+        const row = probes[i][0];
+        if (!row || row.value < value) below = Math.min(below, cut); else if (row.value > value) above = Math.max(above, cut);
+      });
+    }
+    rows = await slice(above, Math.min(TWIN_PAGE, below - above + 1));
+  }
+  const mine = rows.find(r => r.account_id === accountId);
+  if (!mine) return [];
+  const first = rows.find(r => r.value === mine.value);
+  const from = Math.floor((first.rank - 1) / TWIN_BLOCK) * TWIN_BLOCK;      // the rank just above the block
+  const to = from + TWIN_BLOCK + TWIN_TIE_PAD;
+  const whole = rows[0].rank === 1 && rows.length < TWIN_PAGE;
+  if (!whole && !(rows[0].rank <= Math.max(1, from) && rows[rows.length - 1].rank >= to)) {
+    rows = await slice(Math.max(1, from), TWIN_BLOCK + TWIN_TIE_PAD + 1);
+  }
+  const before = rows.find(r => r.rank === from);                           // none for the first block
+  const last = rows.filter(r => r.rank > from && r.rank <= from + TWIN_BLOCK).pop();
+  return rows.filter(r => r.rank > from && r.rank <= to
+    && !(before && r.value === before.value)                                // their run started in the block above
+    && (r.rank <= from + TWIN_BLOCK || r.value === last.value));
+}
+
+async function findTwin(s, from, to, ownProfile) {
+  const range = { min_unix_timestamp: from, max_unix_timestamp: to };
+  const heroStats = async ids => {
+    const rows = [];
+    for (let i = 0; i < ids.length; i += TWIN_IDS_PER_REQUEST) {
+      rows.push(...await api('/players/hero-stats', { account_ids: ids.slice(i, i + TWIN_IDS_PER_REQUEST), ...range }, { emptyOn404: true }));
+    }
+    return twinPlayers(rows);
+  };
+  const own = (await heroStats([s.accountId])).get(s.accountId);
+  if (!own) return null;
+  const hero = mainHeroOf(own);
+  const board = params => api('/analytics/scoreboards/players', {
+    hero_id: hero, sort_by: TWIN_SORT, sort_direction: 'desc', ...range, ...params,
+  }, { emptyOn404: true });
+  const [entry] = await board({ account_ids: s.accountId, min_matches: 1 });
+  if (!entry) return null;
+  const [lo, hi] = twinBand(entry.matches);
+  const block = await twinBlock(board, { min_matches: lo, max_matches: hi }, s.accountId, entry.value);
+  if (block.length < 2) return null;
+
+  // only players whose main hero this is: the others are in the bracket of their own main
+  const players = await heroStats(block.map(r => r.account_id));
+  const bracket = [...players.values()].filter(p => mainHeroOf(p) === hero).sort((a, b) => a.id - b.id);
+  if (!bracket.some(p => p.id === s.accountId) || bracket.length < 2) return null;
+  const profiles = new Map();
+  for (let i = 0; i < bracket.length; i += TWIN_IDS_PER_REQUEST) {
+    for (const [id, p] of await fetchProfiles(bracket.slice(i, i + TWIN_IDS_PER_REQUEST).map(p => p.id))) profiles.set(id, p);
+  }
+  const country = p => profiles.get(p.id)?.countrycode || null;
+
+  // every pair, most similar first; a pair from two different countries gets a small head start
+  const pairs = [];
+  for (let i = 0; i < bracket.length; i++) {
+    for (let j = i + 1; j < bracket.length; j++) {
+      const a = bracket[i], b = bracket[j];
+      const sim = similarity(a, b);
+      const abroad = Boolean(country(a) && country(b) && country(a) !== country(b));
+      pairs.push({ a, b, sim, abroad, rank: sim.score + (abroad ? TWIN_ABROAD_BONUS : 0) });
+    }
+  }
+  pairs.sort((x, y) => y.rank - x.rank || x.a.id - y.a.id || x.b.id - y.b.id);
+  const paired = new Set();
+  let match = null;
+  for (const pair of pairs) {
+    if (paired.has(pair.a.id) || paired.has(pair.b.id)) continue;
+    paired.add(pair.a.id); paired.add(pair.b.id);
+    if (pair.a.id === s.accountId || pair.b.id === s.accountId) { match = pair; break; }
+  }
+  if (!match) return null;                 // the odd one out of a bracket with an odd number of players
+
+  const pick = match.a.id === s.accountId ? match.b : match.a;
   const profile = profiles.get(pick.id);
-  const country = profile?.countrycode || null;
-  const region = regions.get(pick.id) || null;
+  let region = null;
+  if (!profile?.countrycode) {
+    const rows = await api('/players/region', { account_ids: [pick.id] }, { emptyOn404: true }).catch(() => []);
+    region = rows[0]?.region || null;
+  }
+  const heroName = id => s.assets.heroes.get(id)?.name || 'Hero ' + id;
   return {
     id: pick.id, name: profile?.personaname || 'Player ' + pick.id, avatar: profile?.avatarfull || null,
-    score: pick.score, overlap: pick.overlap, games: pick.games, wins: pick.wins,
+    score: match.sim.score, overlap: match.sim.overlap, games: pick.games, wins: pick.wins,
     kda: [pick.kills, pick.deaths, pick.assists].map(v => v / pick.games),
-    where: country ? 'plays from ' + countryName(country) : region ? 'plays on ' + regionLabel(region) + ' servers' : null,
-    elsewhere: elsewhere(pick), pool: players.size, mainName: main.name,
-    heroes: s.heroes.slice(0, 4).map(x => ({ name: x.name, mine: x, theirs: pick.heroes.get(x.id) || null })),
+    where: profile?.countrycode ? 'plays from ' + countryName(profile.countrycode) : region ? 'plays on ' + regionLabel(region) + ' servers' : null,
+    bracket: bracket.length, mainName: heroName(hero),
+    heroes: [...own.heroes].sort((a, b) => b[1].games - a[1].games || a[0] - b[0]).slice(0, 4)
+      .map(([id, x]) => ({ name: heroName(id), mine: x, theirs: pick.heroes.get(id) || null })),
+    mine: { games: own.games, wins: own.wins, kda: [own.kills, own.deaths, own.assists].map(v => v / own.games) },
   };
 }
 
@@ -737,7 +837,7 @@ function newLobbyTally() {
   return {
     matches: 0, failed: 0, laneDenied: 0, ults: new Map(),
     enemies: new Map(), allies: new Map(), victims: new Map(), own: new Map(),
-    killersBy: new Map(), victimsBy: new Map(),            // by account, not hero
+    killersBy: new Map(), victimsBy: new Map(), metFoe: new Map(),   // by account, not hero
     versus: new Map(METRICS.map(m => [m.id, { total: 0, whole: 0, n: 0, below: 0, same: 0 }])),
     sources: { mine: SOUL_SOURCES.map(() => 0), lobby: SOUL_SOURCES.map(() => 0) },
     away: { mine: 0, mineAll: 0, lobby: 0, lobbyAll: 0 },   // deaths on the enemy half of the map
@@ -795,6 +895,7 @@ function tallyLobby(tally, match, accountId, assets, won) {
   for (const p of others) {
     if (p.team === me.team) { record(tally.allies, p.hero_id); continue; }
     record(tally.enemies, p.hero_id);
+    bump(tally.metFoe, p.account_id);
     if (p.assigned_lane === me.assigned_lane) tally.laneDenied += p.denies || 0;
     for (const d of p.death_details || []) {
       if (d.killer_player_slot !== me.player_slot) continue;
@@ -1244,6 +1345,7 @@ function buildCatalog(s) {
   add({ id: 'matches', group: 'Year', label: 'Matches', value: fmt(m) + ' · ' + pct(s.wins, m) + '% won' });
   add({ id: 'hours', group: 'Year', label: 'Hours in matches', value: fmt(s.seconds / 3600) });
   add({ id: 'kda', group: 'Year', label: 'Kills / deaths / assists', value: fmt(s.kills) + ' / ' + fmt(s.deaths) + ' / ' + fmt(s.assists) });
+  if (s.heroes[0]) add({ id: 'main', group: 'Year', label: 'Main hero', value: s.heroes[0].name + ' · ' + rateOf(s.heroes[0]) });
   add({ id: 'heroes', group: 'Year', label: 'Heroes played', value: fmt(s.heroes.length) });
   if (s.busiestDay) add({ id: 'busiest', group: 'Year', label: 'Busiest day', value: date(s.busiestDay.when) + ' · ' + fmt(s.busiestDay.games) + ' ' + plural(s.busiestDay.games, 'match') });
   if (s.longestSitting > 1) add({ id: 'sitting', group: 'Year', label: 'Longest sitting', value: fmt(s.longestSitting) + ' matches back to back' });
@@ -1253,10 +1355,10 @@ function buildCatalog(s) {
   const streak = Math.max(s.winStreak, s.lossStreak);
   add({
     id: 'streaks', group: 'Year', label: 'Longest win / loss streak', value: s.winStreak + ' / ' + s.lossStreak,
+    line: ['Longest win streak: ', B(s.winStreak), ', longest loss streak: ', B(s.lossStreak)],
     score: streak >= 4 ? clamp(streak / 13, 0.3, 0.8) : 0,
     card: { kicker: 'Streaks', title: 'Your best run and your worst one',
       pair: [{ label: 'Wins in a row', value: s.winStreak }, { label: 'Losses in a row', value: s.lossStreak, lose: true }] },
-    line: ['Longest win streak: ', B(s.winStreak), ', longest loss streak: ', B(s.lossStreak)],
   });
 
   if (s.rank) {
@@ -1264,11 +1366,11 @@ function buildCatalog(s) {
     const moved = step(s.rank.last) - step(s.rank.first);
     add({
       id: 'rank', group: 'Year', label: 'Rank', value: rankName(s, s.rank.first) + ' → ' + rankName(s, s.rank.last),
+      line: ['Rank: ', B(rankName(s, s.rank.first)), ' → ', B(rankName(s, s.rank.last))],
       score: clamp(Math.abs(moved) / 10, 0, 0.75),
       card: { kicker: moved > 0 ? 'The climb' : moved < 0 ? 'The slide' : 'Rank', word: rankName(s, s.rank.last),
         text: ['You started the year at ', B(rankName(s, s.rank.first)), '.'],
         facts: [['Peak', rankName(s, s.rank.peak)]] },
-      line: ['Rank: ', B(rankName(s, s.rank.first)), ' → ', B(rankName(s, s.rank.last))],
     });
     add({ id: 'peak', group: 'Year', label: 'Peak rank', value: rankName(s, s.rank.peak) });
   }
@@ -1277,12 +1379,12 @@ function buildCatalog(s) {
     const gap = s.afterLoss.wins / s.afterLoss.games - s.afterWin.wins / s.afterWin.games;
     add({
       id: 'tilt', group: 'Year', label: 'Win rate right after a loss', value: won(s.afterLoss) + ' · after a win ' + won(s.afterWin),
+      line: ['After a loss you won ', B(won(s.afterLoss)), ', after a win ', B(won(s.afterWin))],
       score: s.afterLoss.games >= 15 && s.afterWin.games >= 15 ? clamp(Math.abs(gap) * 4, 0, 0.8) : 0,
       card: { kicker: gap < 0 ? 'Tilt meter' : 'Bounce-back', title: 'Matches you won right after a loss',
         big: pct(s.afterLoss.wins, s.afterLoss.games), suffix: '%', accent: gap < 0 ? 'var(--red)' : 'var(--teal)',
         text: ['Right after a win: ', B(won(s.afterWin)), '.'],
         facts: [s.lateSitting.games >= 8 && ['Fourth match of a sitting and later', rateOf(s.lateSitting)]] },
-      line: ['After a loss you won ', B(won(s.afterLoss)), ', after a win ', B(won(s.afterWin))],
     });
   }
   if (s.lateSitting.games >= 5) add({ id: 'late', group: 'Year', label: 'Fourth match of a sitting and later', value: rateOf(s.lateSitting) });
@@ -1294,12 +1396,12 @@ function buildCatalog(s) {
     const best = slots[0], worst = slots[slots.length - 1];
     add({
       id: 'clock', group: 'Year', label: 'Best time to queue', value: best.name + ' · ' + won(best),
+      line: ['Best time to queue: ', B(best.name), ' (' + won(best) + ' won)'],
       score: clamp((best.wins / best.games - worst.wins / worst.games) * 3.5, 0, 0.75),
       card: { kicker: 'Your best time to queue', word: best.name, text: [B(won(best)), ' won of ', B(fmt(best.games)), ' matches.'],
         facts: [['Worst', worst.name + ' · ' + rateOf(worst)],
           days.length > 1 && ['Best day', days[0].name + ' · ' + rateOf(days[0])],
           days.length > 1 && ['Worst day', days[days.length - 1].name + ' · ' + rateOf(days[days.length - 1])]] },
-      line: ['Best time to queue: ', B(best.name), ' (' + won(best) + ' won)'],
     });
   }
   if (days.length > 1) {
@@ -1312,11 +1414,11 @@ function buildCatalog(s) {
     const gap = s.longGames.wins / s.longGames.games - s.shortGames.wins / s.shortGames.games;
     add({
       id: 'pace', group: 'Year', label: gap > 0 ? 'Better in long matches by' : 'Better in short matches by', value: Math.round(Math.abs(gap) * 100) + ' points',
+      line: ['You won ', B(won(s.shortGames)), ' of short matches and ', B(won(s.longGames)), ' of long ones'],
       score: clamp(Math.abs(gap) * 3, 0, 0.7),
       card: { kicker: gap > 0 ? 'Late-game player' : 'Early-game player', title: 'Your win rate by match length',
         pair: [{ label: 'Under 25 min', value: pct(s.shortGames.wins, s.shortGames.games), suffix: '%', lose: gap > 0 },
           { label: 'Over 40 min', value: pct(s.longGames.wins, s.longGames.games), suffix: '%', lose: gap < 0 }] },
-      line: ['You won ', B(won(s.shortGames)), ' of short matches and ', B(won(s.longGames)), ' of long ones'],
     });
   }
 
@@ -1325,24 +1427,24 @@ function buildCatalog(s) {
   if (killer) {
     add({
       id: 'killer', group: 'Fights', label: 'Hero who killed you most', value: killer.name + ' · ' + fmt(killer.kills),
+      line: ['The hero who killed you the most: ', B(killer.name), ' (' + fmt(killer.kills) + ' ' + plural(killer.kills, 'time') + ')'],
       score: 0.55 * sure(s.detailed),
       card: { hero: killer.id, kicker: 'The hero who killed you the most', word: killer.name,
         text: [B(fmt(killer.kills)), ' ' + plural(killer.kills, 'kill') + ' on you this year.'],
         facts: [s.killers[1] && ['Runner-up', s.killers[1].name + ' · ' + fmt(s.killers[1].kills)],
           s.victim && ['You killed most', s.victim.name + ' · ' + fmt(s.victim.kills)]] },
-      line: ['The hero who killed you the most: ', B(killer.name)],
     });
   }
   if (s.victim) add({ id: 'victim', group: 'Fights', label: 'Hero you killed most', value: s.victim.name + ' · ' + fmt(s.victim.kills) });
   if (s.hardest) {
     add({
       id: 'hardest', group: 'Fights', label: 'Hardest matchup', value: s.hardest.name + ' · ' + rateOf(s.hardest),
+      line: ['Hardest matchup: ', B(s.hardest.name), ' (' + pct(s.hardest.wins, s.hardest.games) + '% won)'],
       score: clamp(0.25 + (0.5 - s.hardest.rate) * 2.2, 0, 0.75),
       card: { hero: s.hardest.id, kicker: 'Your hardest matchup', word: s.hardest.name,
         text: ['You won ', B(pct(s.hardest.wins, s.hardest.games) + '%'), ' of ', B(fmt(s.hardest.games)), ' matches against one.'],
         facts: [s.easiest && ['Easiest matchup', s.easiest.name + ' · ' + rateOf(s.easiest)],
           s.bestAlly && ['Best ally hero', s.bestAlly.name + ' · ' + rateOf(s.bestAlly)]] },
-      line: ['Hardest matchup: ', B(s.hardest.name), ' (' + pct(s.hardest.wins, s.hardest.games) + '% won)'],
     });
   }
   if (s.easiest) add({ id: 'easiest', group: 'Fights', label: 'Easiest matchup', value: s.easiest.name + ' · ' + rateOf(s.easiest) });
@@ -1352,13 +1454,13 @@ function buildCatalog(s) {
     const art = s.assets.abilities.get(ult.source);
     add({
       id: 'ult', group: 'Fights', label: 'Ult that hurt you most', value: ult.name + ' (' + ult.hero + ') · ' + fmt(ult.damage),
+      line: ['The ult that hurt you the most: ', B(ult.name), ' (' + ult.hero + ')'],
       score: 0.6 * sure(s.lobbyMatches),
       card: { icon: art?.image_webp || art?.image, accent: accentFor(s, ult.heroId) || 'var(--red)',
         kicker: 'The ult that hurt you the most', word: ult.name,
         text: [ult.hero + ' players hit you with it for ', B(fmt(ult.damage)), ' damage across ', B(fmt(ult.matches)), ' ' + plural(ult.matches, 'match') + '.'],
         facts: [s.ults[1] && ['Runner-up', s.ults[1].name + ' (' + s.ults[1].hero + ') · ' + fmt(s.ults[1].damage)],
           s.ults[2] && ['Third', s.ults[2].name + ' (' + s.ults[2].hero + ') · ' + fmt(s.ults[2].damage)]] },
-      line: ['The ult that hurt you the most: ', B(ult.name), ' (' + ult.hero + ')'],
     });
   }
   if (s.ownAbility) add({ id: 'own', group: 'Fights', label: 'Your deadliest ability', value: s.ownAbility.name + ' · ' + fmt(s.ownAbility.damage) });
@@ -1366,20 +1468,20 @@ function buildCatalog(s) {
     const fb = L.firstBlood, par = L.matches / 12;
     add({
       id: 'firstblood', group: 'Fights', label: 'First blood drawn / given up', value: fmt(fb.drawn) + ' / ' + fmt(fb.given),
+      line: ['First blood: drew it ', B(fmt(fb.drawn)), ' ' + plural(fb.drawn, 'time') + ', gave it up ', B(fmt(fb.given))],
       score: clamp(0.28 * Math.max(fb.drawn, fb.given) / par, 0, 0.8) * sure(L.matches, 30),
       card: { kicker: 'First blood', title: 'The first kill of the match',
         pair: [{ label: 'You drew it', value: fb.drawn }, { label: 'You gave it up', value: fb.given, lose: true }] },
-      line: ['First blood: drew it ', B(fmt(fb.drawn)), ' ' + plural(fb.drawn, 'time') + ', gave it up ', B(fmt(fb.given))],
     });
   }
   if (L.mvp.counted) {
     const mvp = L.mvp;
     add({
       id: 'mvp', group: 'Fights', label: 'MVP / top three', value: fmt(mvp.first) + ' / ' + fmt(mvp.top3),
+      line: ['MVP ', B(fmt(mvp.first)), ' ' + plural(mvp.first, 'time') + ', top three ', B(fmt(mvp.top3))],
       score: mvp.counted >= 10 && mvp.first ? clamp(0.3 + (mvp.first / mvp.counted * 12 - 1) * 0.3, 0.15, 0.85) : 0,
       card: { kicker: 'Most valuable player', title: 'Matches you finished as MVP', big: mvp.first,
         text: [B(pct(mvp.first, mvp.counted) + '%'), ' of your matches. In the top three ', B(fmt(mvp.top3)), ' ' + plural(mvp.top3, 'time') + '.'] },
-      line: ['MVP ', B(fmt(mvp.first)), ' ' + plural(mvp.first, 'time') + ', top three ', B(fmt(mvp.top3))],
     });
   }
   const topAward = [...L.awards].sort((a, b) => b[1] - a[1])[0];
@@ -1392,19 +1494,19 @@ function buildCatalog(s) {
     const dead = deadTime(s.secondsDead), share = s.seconds ? s.secondsDead / s.seconds : 0;
     add({
       id: 'dead', group: 'Deaths', label: 'Time spent dead', value: fmt(dead.value) + ' ' + plural(dead.value, dead.unit) + ' · ' + Math.round(share * 100) + '% of match time',
+      line: ['You spent ', B(fmt(dead.value)), ' ' + plural(dead.value, dead.unit) + ' dead'],
       score: clamp(0.3 + (share - 0.07) * 5, 0.25, 0.8) * sure(s.detailed),
       card: { accent: 'var(--red)', kicker: 'Respawn screen', title: (dead.unit === 'hour' ? 'Hours' : 'Minutes') + ' you spent dead', big: dead.value,
         text: [B(Math.round(share * 100) + '%'), ' of your time in matches, over ', B(fmt(s.deathsDetailed)), ' ' + plural(s.deathsDetailed, 'death') + '.'],
         facts: [s.fastestDeath !== null && ['Earliest death', clock(s.fastestDeath) + ' into a match'],
           s.mostDeaths > 0 && ['Most deaths in one match', fmt(s.mostDeaths)]] },
-      line: ['You spent ', B(fmt(dead.value)), ' ' + plural(dead.value, dead.unit) + ' dead'],
     });
     add({
       id: 'npc', group: 'Deaths', label: 'Killed by troopers and objectives', value: fmt(s.npcDeaths),
+      line: ['Troopers and objectives killed you ', B(fmt(s.npcDeaths)), ' ' + plural(s.npcDeaths, 'time')],
       score: clamp(s.npcDeaths / s.detailed * 3.5, 0, 0.85) * sure(s.detailed),
       card: { accent: 'var(--red)', kicker: 'Not even a hero', title: 'Times troopers and objectives killed you', big: s.npcDeaths,
         text: [B(pct(s.npcDeaths, s.deathsDetailed) + '%'), ' of all your deaths.'] },
-      line: ['Troopers and objectives killed you ', B(fmt(s.npcDeaths)), ' ' + plural(s.npcDeaths, 'time')],
     });
     if (s.fastestDeath !== null) add({ id: 'earliest', group: 'Deaths', label: 'Earliest death', value: clock(s.fastestDeath) + ' into a match' });
     if (s.mostDeaths) add({ id: 'mostdeaths', group: 'Deaths', label: 'Most deaths in one match', value: fmt(s.mostDeaths) });
@@ -1413,10 +1515,10 @@ function buildCatalog(s) {
     const secs = s.quickest.seconds.toFixed(1) + ' s';
     add({
       id: 'deleted', group: 'Deaths', label: 'Fastest you were deleted', value: secs + ' · ' + s.quickest.hero,
+      line: ['Fastest you were deleted: ', B(secs), ' by a ' + s.quickest.hero],
       score: 0.42 * sure(s.detailed),
       card: { hero: s.quickest.heroId, kicker: 'Deleted', title: 'Your fastest death, first hit to last', big: secs,
         text: ['Courtesy of a ', B(s.quickest.hero), '.'] },
-      line: ['Fastest you were deleted: ', B(secs), ' by a ' + s.quickest.hero],
     });
   }
   if (L.away.mineAll >= 10 && L.away.lobbyAll) {
@@ -1424,11 +1526,11 @@ function buildCatalog(s) {
     const pc = v => Math.round(v * 100) + '%';
     add({
       id: 'away', group: 'Deaths', label: 'Deaths on the enemy side of the map', value: pc(mineAway) + ' · lobby ' + pc(lobbyAway),
+      line: [B(pc(mineAway)), ' of your deaths were on the enemy side of the map (lobby: ' + pc(lobbyAway) + ')'],
       score: clamp(Math.abs(mineAway - lobbyAway) * 7, 0, 0.8) * sure(L.away.mineAll, 60),
       card: { accent: mineAway > lobbyAway ? 'var(--red)' : 'var(--teal)', kicker: mineAway > lobbyAway ? 'Overextended' : 'Playing it safe',
         title: 'Deaths you took on the enemy side of the map', big: Math.round(mineAway * 100), suffix: '%',
         text: ['Everyone else in your matches: ', B(pc(lobbyAway)), '.'] },
-      line: [B(pc(mineAway)), ' of your deaths were on the enemy side of the map (lobby: ' + pc(lobbyAway) + ')'],
     });
   }
 
@@ -1438,10 +1540,10 @@ function buildCatalog(s) {
   if (s.lobbyMatches) {
     add({
       id: 'lane', group: 'Souls', label: 'Denies by your lane opponents', value: fmt(s.laneDenied) + ' · yours ' + fmt(s.myDenies),
+      line: ['The players you laned against landed ', B(fmt(s.laneDenied)), ' denies'],
       score: 0.4 * sure(s.lobbyMatches),
       card: { accent: 'var(--teal)', kicker: 'Your lane', title: 'Denies landed by the players you laned against', big: s.laneDenied,
         text: ['You landed ', B(fmt(s.myDenies)), ' of your own.'] },
-      line: ['The players you laned against landed ', B(fmt(s.laneDenied)), ' denies'],
     });
   }
   const mineSum = L.sources.mine.reduce((a, b) => a + b, 0), lobbySum = L.sources.lobby.reduce((a, b) => a + b, 0);
@@ -1449,15 +1551,18 @@ function buildCatalog(s) {
     const rows = SOUL_SOURCES.map(([name], i) => ({ name, mine: L.sources.mine[i] / mineSum, lobby: L.sources.lobby[i] / lobbySum }));
     const pc = v => Math.round(v * 100) + '%';
     const odd = [...rows].sort((a, b) => (b.mine - b.lobby) - (a.mine - a.lobby))[0];
-    for (const r of rows) add({ id: 'souls-' + r.name, group: 'Souls', label: 'Souls from ' + r.name, value: pc(r.mine) + ' · lobby ' + pc(r.lobby) });
-    add({
-      id: 'sources', group: 'Souls', label: 'More than the lobby from', value: odd.name, listed: false,
-      score: clamp((odd.mine - odd.lobby) * 7, 0, 0.8) * sure(L.matches),
-      card: { kicker: 'Where your souls came from', title: 'Of your souls came from ' + odd.name, big: Math.round(odd.mine * 100), suffix: '%',
-        text: ['Everyone else in your matches: ', B(pc(odd.lobby)), '.'],
-        facts: rows.filter(r => r !== odd).map(r => [r.name.charAt(0).toUpperCase() + r.name.slice(1), pc(r.mine) + ' · lobby ' + pc(r.lobby)]) },
-      line: [B(pc(odd.mine)), ' of your souls came from ' + odd.name + ' (lobby: ' + pc(odd.lobby) + ')'],
-    });
+    for (const r of rows) {
+      const stat = { id: 'souls-' + r.name, group: 'Souls', label: 'Souls from ' + r.name, value: pc(r.mine) + ' · lobby ' + pc(r.lobby) };
+      // the source this player leans on most, compared with the lobby, is the one that can make a headline
+      if (r === odd) {
+        stat.score = clamp((odd.mine - odd.lobby) * 7, 0, 0.8) * sure(L.matches);
+        stat.line = [B(pc(odd.mine)), ' of your souls came from ' + odd.name + ' (lobby: ' + pc(odd.lobby) + ')'];
+        stat.card = { kicker: 'Where your souls came from', title: 'Of your souls came from ' + odd.name, big: Math.round(odd.mine * 100), suffix: '%',
+          text: ['Everyone else in your matches: ', B(pc(odd.lobby)), '.'],
+          facts: rows.filter(x => x !== odd).map(x => [x.name.charAt(0).toUpperCase() + x.name.slice(1), pc(x.mine) + ' · lobby ' + pc(x.lobby)]) };
+      }
+      add(stat);
+    }
   }
   if (L.comeback || L.thrown) {
     const swing = (x, side) => fmt(Math.abs(x.souls)) + ' souls ' + side + ' at ' + clock(x.time);
@@ -1466,13 +1571,13 @@ function buildCatalog(s) {
     const main = L.comeback || L.thrown;
     const headline = {
       score: clamp(Math.abs(main.souls) / 45000, 0.2, 0.8) * sure(L.matches),
+      line: L.comeback ? ['Biggest comeback: won from ', B(fmt(Math.abs(L.comeback.souls))), ' souls behind']
+        : ['Biggest lead lost: ', B(fmt(L.thrown.souls)), ' souls ahead'],
       card: L.comeback
         ? { accent: 'var(--teal)', kicker: 'The comeback', title: 'Souls your team was behind in a match you still won',
           big: Math.abs(L.comeback.souls), text: ['That was at ', B(clock(L.comeback.time)), '.'], facts }
         : { accent: 'var(--red)', kicker: 'The throw', title: 'Souls your team was ahead in a match you still lost',
           big: L.thrown.souls, text: ['That was at ', B(clock(L.thrown.time)), '.'], facts },
-      line: L.comeback ? ['Biggest comeback: won from ', B(fmt(Math.abs(L.comeback.souls))), ' souls behind']
-        : ['Biggest throw: lost from ', B(fmt(L.thrown.souls)), ' souls ahead'],
     };
     if (L.comeback) add({ id: 'comeback', group: 'Souls', label: 'Biggest comeback', value: swing(L.comeback, 'behind'), ...headline });
     if (L.thrown) add({ id: 'thrown', group: 'Souls', label: 'Biggest lead lost', value: swing(L.thrown, 'ahead'), ...(L.comeback ? {} : headline) });
@@ -1483,11 +1588,11 @@ function buildCatalog(s) {
   if (rj.claimed + rj.lost) {
     add({
       id: 'rejuv', group: 'Souls', label: 'Rejuvenators stolen from you / by you', value: fmt(rj.stolen) + ' / ' + fmt(rj.stole),
+      line: ['Rejuvenators: your team stole ', B(fmt(rj.stole)), ', had ', B(fmt(rj.stolen)), ' stolen'],
       score: rj.stolen + rj.stole >= 3 ? clamp((rj.stolen + rj.stole) / L.matches * 4, 0, 0.7) : 0,
       card: { kicker: 'Mid boss', title: 'Rejuvenators taken by the team that did not kill the boss',
         pair: [{ label: 'Your team stole', value: rj.stole }, { label: 'Stolen from you', value: rj.stolen, lose: true }],
         facts: [['Rejuvenators your team claimed', fmt(rj.claimed)], ['Claimed by the enemy', fmt(rj.lost)]] },
-      line: ['Rejuvenators: your team stole ', B(fmt(rj.stole)), ', had ', B(fmt(rj.stolen)), ' stolen'],
     });
     add({ id: 'rejuvs', group: 'Souls', label: 'Rejuvenators your team claimed', value: fmt(rj.claimed) + ' · enemy ' + fmt(rj.lost) });
   }
@@ -1502,35 +1607,36 @@ function buildCatalog(s) {
     const tag = standing(p);
     add({
       id: metric.id, group: metric.group, label: metric.label, value: value + (tag ? ' · ' + tag : ''), versus: true,
+      line: [metric.label + ': ', B(value), tag ? ' (' + tag + ' of your lobbies)' : ''],
       score: versusScore(p, row.n),
       card: { kicker: 'You against the lobby', title: metric.label,
         big: metric.rate ? pct(row.total, row.whole) : total, suffix: metric.rate ? '%' : '', text: versusText(p) },
-      line: [metric.label + ': ', B(value), tag ? ' (' + tag + ' of your lobbies)' : ''],
     });
   }
 
   /* the people in the lobby */
   if (s.nemesis) {
     add({
-      id: 'nemesis', group: 'Lobby', label: 'Player who killed you most', value: s.nemesis.name + ' · ' + fmt(s.nemesis.kills),
+      id: 'nemesis', group: 'Lobby', label: 'Player who killed you most', value: s.nemesis.name + ' · ' + fmt(s.nemesis.kills) + ' in ' + fmt(s.nemesis.matches) + ' ' + plural(s.nemesis.matches, 'match'),
+      line: ['Your nemesis: ', B(s.nemesis.name), ' (' + fmt(s.nemesis.kills) + ' kills on you in ' + fmt(s.nemesis.matches) + ' ' + plural(s.nemesis.matches, 'match') + ')'],
       score: s.nemesis.kills >= 6 ? clamp(0.45 + s.nemesis.kills / 50, 0, 0.9) : 0,
       card: { avatar: s.nemesis.avatar, accent: 'var(--red)', kicker: 'Your nemesis', word: s.nemesis.name,
-        text: ['Killed you ', B(fmt(s.nemesis.kills)), ' ' + plural(s.nemesis.kills, 'time') + ' this year, more than any other player.'],
-        facts: [s.prey && ['You killed most', s.prey.name + ' · ' + fmt(s.prey.kills)]] },
-      line: ['Your nemesis: ', B(s.nemesis.name), ' (' + fmt(s.nemesis.kills) + ' kills on you)'],
+        text: ['Killed you ', B(fmt(s.nemesis.kills)), ' ' + plural(s.nemesis.kills, 'time') + ' across ', B(fmt(s.nemesis.matches)),
+          ' ' + plural(s.nemesis.matches, 'match') + ', more than any other player.'],
+        facts: [s.prey && ['You killed most', s.prey.name + ' · ' + fmt(s.prey.kills) + ' in ' + fmt(s.prey.matches) + ' ' + plural(s.prey.matches, 'match')]] },
     });
   }
-  if (s.prey) add({ id: 'prey', group: 'Lobby', label: 'Player you killed most', value: s.prey.name + ' · ' + fmt(s.prey.kills) });
+  if (s.prey) add({ id: 'prey', group: 'Lobby', label: 'Player you killed most', value: s.prey.name + ' · ' + fmt(s.prey.kills) + ' in ' + fmt(s.prey.matches) + ' ' + plural(s.prey.matches, 'match') });
   if (s.duo) {
     const rest = { games: m - s.duo.games, wins: s.wins - s.duo.wins };
     add({
       id: 'duo', group: 'Lobby', label: 'Most frequent teammate', value: s.duo.name + ' · ' + fmt(s.duo.games) + ' matches',
+      line: ['Most frequent teammate: ', B(s.duo.name), ' (' + fmt(s.duo.games) + ' matches)'],
       score: s.duo.games >= 8 ? clamp(0.4 + s.duo.games / 200, 0, 0.8) : 0.15,
       card: { avatar: s.duo.avatar, kicker: 'Your most frequent teammate', word: s.duo.name,
         text: [B(fmt(s.duo.games)), ' matches together, ', B(pct(s.duo.wins, s.duo.games) + '%'), ' won.'],
         facts: [rest.games >= 5 && ['Without them', rateOf(rest)],
           s.rival && ['Most-met opponent', s.rival.name + ' · ' + fmt(s.rival.games) + ' matches, you won ' + fmt(s.rival.wins)]] },
-      line: ['Most frequent teammate: ', B(s.duo.name), ' (' + fmt(s.duo.games) + ' matches)'],
     });
     if (rest.games >= 5) add({ id: 'solo-queue', group: 'Lobby', label: 'Without your most frequent teammate', value: rateOf(rest) });
   }
@@ -1545,15 +1651,15 @@ function buildCatalog(s) {
       q.shortHanded.games > 0 && ['A teammate down', rateOf(q.shortHanded)], q.upAPlayer.games > 0 && ['An enemy down', rateOf(q.upAPlayer)]];
     add({
       id: 'baited', group: 'Lobby', label: 'Enemies who quit right after you killed them', value: fmt(q.baited),
+      line: [B(fmt(q.baited)), ' ' + plural(q.baited, 'enemy') + ' quit right after you killed them'],
       score: q.baited >= 2 ? clamp(0.5 + q.baited * 0.06, 0, 0.85) : 0,
       card: { accent: 'var(--teal)', kicker: 'Rage baited', title: 'Enemies who quit right after you killed them', big: q.baited, facts: facts.slice(0, 4) },
-      line: [B(fmt(q.baited)), ' ' + plural(q.baited, 'enemy') + ' quit right after you killed them'],
     });
     add({
       id: 'leavers', group: 'Lobby', label: 'Players who quit your matches', value: fmt(left),
+      line: [B(fmt(left)), ' ' + plural(left, 'player') + ' quit a match you were in'],
       score: left >= 3 && q.baited < 2 ? clamp(left / L.matches * 5, 0, 0.6) : 0,
       card: { kicker: 'Leavers', title: 'Players who quit a match you were in', big: left, facts: facts.slice(0, 2).concat(facts.slice(3)) },
-      line: [B(fmt(left)), ' ' + plural(left, 'player') + ' quit a match you were in'],
     });
     add({ id: 'mates-quit', group: 'Lobby', label: 'Teammates who quit', value: fmt(q.mates) });
     add({ id: 'foes-quit', group: 'Lobby', label: 'Enemies who quit', value: fmt(q.foes) });
@@ -1563,10 +1669,10 @@ function buildCatalog(s) {
     if (q.upAPlayer.games) add({ id: 'up-a-player', group: 'Lobby', label: 'With an enemy gone', value: rateOf(q.upAPlayer) });
     add({
       id: 'quit', group: 'Lobby', label: 'Matches you quit / right after dying', value: fmt(q.mine) + ' / ' + fmt(q.mineRage),
+      line: ['You quit ', B(fmt(q.mine)), ' ' + plural(q.mine, 'match') + ', ', B(fmt(q.mineRage)), ' right after dying'],
       score: q.mine >= 2 ? clamp(0.4 + q.mine * 0.08, 0, 0.85) : 0,
       card: { accent: 'var(--red)', kicker: q.mineRage ? 'Rage quitter' : 'Leaver', title: 'Matches you quit', big: q.mine,
         text: [B(fmt(q.mineRage)), ' of them right after dying.'] },
-      line: ['You quit ', B(fmt(q.mine)), ' ' + plural(q.mine, 'match') + ', ', B(fmt(q.mineRage)), ' right after dying'],
     });
   }
 
@@ -1576,31 +1682,31 @@ function buildCatalog(s) {
     const top = r.heroes[0];
     add({
       id: 'solo', group: 'Fights', scan: true, label: 'Hero who solo-ulted you most', value: top ? top.name + ' · ' + fmt(top.count) : 'Nobody',
+      line: top && ['The hero who solo-ulted you the most: ', B(top.name), ' (' + fmt(top.count) + ' ' + plural(top.count, 'time') + ')'],
       score: top && top.count >= 3 && r.total >= 5 ? clamp(0.6 + top.count / 40, 0, 0.92) : 0,
       card: top && { hero: top.id, kicker: 'The hero who solo-ulted you the most', word: top.name,
         text: [B(fmt(top.count)), ' ' + plural(top.count, 'time') + '. ', B(fmt(r.total)), ' ults were spent on you alone this year.'],
         facts: r.heroes.slice(1, 4).map((x, i) => [['Runner-up', 'Third', 'Fourth'][i], x.name + ' · ' + fmt(x.count)]) },
-      line: top && ['The hero who solo-ulted you the most: ', B(top.name), ' (' + fmt(top.count) + ' ' + plural(top.count, 'time') + ')'],
     });
     add({ id: 'solos', group: 'Fights', scan: true, label: 'Ults spent on you alone', value: fmt(r.total) + ' of ' + fmt(r.ultKills) + ' ult kills' });
     if (r.distance.matches) {
       const km = r.distance.total * METRES_PER_UNIT / 1000, p = placeOf(r.distance), tag = p === null ? '' : standing(p);
       add({
         id: 'distance', group: 'Year', scan: true, label: 'Distance travelled', value: fmt(km) + ' km' + (tag ? ' · ' + tag : ''),
+        line: ['You covered ', B(fmt(km) + ' km')],
         score: r.distance.matches >= 5 ? Math.max(0.5, p === null ? 0 : versusScore(p, r.distance.n)) : 0,
         card: { kicker: 'On foot, mostly', title: 'Kilometres you covered', big: Math.round(km),
           text: [B((km / r.distance.matches).toFixed(1) + ' km'), ' a match.', ...(p === null ? [] : [' ', ...versusText(p)])] },
-        line: ['You covered ', B(fmt(km) + ' km')],
       });
     }
     if (r.pings.n) {
       const p = placeOf(r.pings), tag = standing(p);
       add({
         id: 'pings', group: 'Lobby', scan: true, label: 'Pings sent', value: fmt(r.pings.total) + (tag ? ' · ' + tag : ''),
+        line: ['You sent ', B(fmt(r.pings.total)), ' pings', tag ? ' (' + tag + ' of your lobbies)' : ''],
         score: versusScore(p, r.pings.n),
         card: { kicker: p >= 0.5 ? 'Shot caller' : 'The quiet one', title: 'Pings you sent', big: r.pings.total,
           text: [...versusText(p), ' Most in one match: ', B(fmt(r.pings.most)), '.'] },
-        line: ['You sent ', B(fmt(r.pings.total)), ' pings', tag ? ' (' + tag + ' of your lobbies)' : ''],
       });
     }
     const pause = r.pauses, matches = r.scanned || 1;
@@ -1608,10 +1714,10 @@ function buildCatalog(s) {
     const times = usual ? pause.mine / usual : 0;
     add({
       id: 'pauses', group: 'Lobby', scan: true, label: 'Times you paused a match', value: fmt(pause.mine),
+      line: ['You paused a match ', B(fmt(pause.mine)), ' ' + plural(pause.mine, 'time')],
       score: pause.mine >= 5 && times >= 2 ? clamp(0.3 + (times - 2) * 0.15, 0, 0.7) : 0,
       card: { kicker: 'One second', title: 'Times you paused a match', big: pause.mine,
         text: [B(times.toFixed(1) + ' times'), ' as often as the average player in your matches.'] },
-      line: ['You paused a match ', B(fmt(pause.mine)), ' ' + plural(pause.mine, 'time')],
     });
   }
   return out;
@@ -1631,7 +1737,7 @@ function pickHighlights(entries, limit, floor) {
   return picks;
 }
 
-/** The share-card lines, as runs of plain and emphasised text. */
+/** The summary lines, as runs of plain and emphasised text. */
 function summaryLines(s) {
   const lines = [];
   if (s.items[0]) lines.push(['Most souls spent on: ', B(s.items[0].name), ' (' + fmt(s.items[0].souls) + ')']);
@@ -1670,7 +1776,7 @@ function num(value, suffix) {
   return h('div', { class: 'big', 'data-count': value, 'data-suffix': suffix || null }, fmt(value) + (suffix || ''));
 }
 
-/** Shrinks a name until its longest word fits on one line, so words never break mid-way. */
+/** Shrinks names until their longest word fits on one line, and numbers until they fit whole. */
 function fitWords(root) {
   for (const el of root.querySelectorAll('.big.word')) {
     el.style.fontSize = '';
@@ -1685,6 +1791,13 @@ function fitWords(root) {
     const room = el.clientWidth;
     if (widest > room && room > 0) {
       el.style.fontSize = Math.max(22, Math.floor(parseFloat(getComputedStyle(el).fontSize) * room / widest)) + 'px';
+    }
+  }
+  // headline numbers stay on one line too
+  for (const el of root.querySelectorAll('.big:not(.word)')) {
+    el.style.fontSize = '';
+    if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth) {
+      el.style.fontSize = Math.max(22, Math.floor(parseFloat(getComputedStyle(el).fontSize) * el.clientWidth / el.scrollWidth)) + 'px';
     }
   }
 }
@@ -1718,29 +1831,12 @@ function statCard(s, entry) {
     facts(c.facts));
 }
 
-/** Every stat, a screenful per page, grouped. */
-function listCards(catalog) {
-  const cards = [];
-  for (const group of LIST_GROUPS) {
-    const rows = catalog.filter(e => e.group === group && e.listed !== false).map(e => [e.label, e.value]);
-    const pages = Math.ceil(rows.length / LIST_ROWS);
-    const size = Math.ceil(rows.length / pages);          // pages of even length rather than a short last one
-    for (let i = 0; i < pages; i++) {
-      cards.push(section({ cls: 'list' },
-        h('div', { class: 'kicker' }, 'The full record'),
-        h('h2', null, group + (pages > 1 ? ' · ' + (i + 1) + ' of ' + pages : '')),
-        facts(rows.slice(i * size, (i + 1) * size), 'dense')));
-    }
-  }
-  return cards;
-}
-
 /** The fixed opening cards, the picked headlines, the background-scan card, the twin, the full list and the summary. */
 function buildStory(s) {
-  const catalog = buildCatalog(s);
-  s.picks = pickHighlights(catalog, HEADLINE_CARDS, MIN_HEADLINE_CARDS);
+  s.catalog = buildCatalog(s);
+  s.picks = pickHighlights(s.catalog, HEADLINE_CARDS, MIN_HEADLINE_CARDS);
   s.scanPicks = [];
-  const parts = { head: [], picks: s.picks.map(e => statCard(s, e)), scan: null, scanPicks: [], twin: null, lists: listCards(catalog), summary: null };
+  const parts = { head: [], picks: s.picks.map(e => statCard(s, e)), scan: null, scanPicks: [], twin: null, summary: null };
 
   parts.head.push(section({ cls: 'cover' },
     avatar(s.avatar, 'lg'),
@@ -1817,19 +1913,43 @@ function buildStory(s) {
       h('div', { class: 'big word' }, t.name),
       h('p', null, h('b', null, Math.round(t.score * 100) + '% match'), t.where ? ', ' + t.where : '', '.'),
       h('table', { class: 'versus' },
-        h('thead', null, h('tr', null, h('th'), h('th', null, 'You'), h('th', null, 'Them'))),
+        h('thead', null, h('tr', null, h('th', null, 'Matches · won'), h('th', null, 'You'), h('th', null, 'Them'))),
         h('tbody', null,
           t.heroes.map(x => h('tr', null, h('th', null, x.name), h('td', null, side(x.mine)), h('td', null, side(x.theirs)))),
-          h('tr', null, h('th', null, 'All matches'),
-            h('td', null, side({ games: s.matches, wins: s.wins })), h('td', null, side(t))),
-          h('tr', null, h('th', null, 'K / D / A'),
-            h('td', null, perMatch([s.kills, s.deaths, s.assists].map(v => v / s.matches))), h('td', null, perMatch(t.kda))))));
+          h('tr', null, h('th', null, 'All heroes'), h('td', null, side(t.mine)), h('td', null, side(t))),
+          h('tr', null, h('th', null, 'K / D / A per match'),
+            h('td', null, perMatch(t.mine.kda)), h('td', null, perMatch(t.kda))))));
   }
 
+  // the summary, then a last page where any stat can be looked up
   const sumlist = h('ul', { class: 'sumlist' });
-  s.renderSummary = () => fill(sumlist,
-    summaryLines(s).map(line => h('li', null, line.map(seg => (seg.b ? h('b', null, seg.t) : seg.t)))),
-    s.deep.status === 'running' && h('li', { class: 'pending' }, 'Still reading matches in full: ' + pct(s.deep.done, s.matchIds.length) + '%'));
+  const more = h('select', { class: 'more', 'aria-label': 'Pick a stat' });
+  const extra = h('div', { class: 'extra', 'aria-live': 'polite' });
+  const showExtra = () => {
+    const e = s.catalog.find(x => x.id === more.value);
+    fill(extra, e && [
+      h('div', { class: 'kicker' }, e.label),
+      h('div', { class: 'val' }, e.value),
+      e.card?.text && h('p', null, rich(e.card.text)),
+      facts(e.card?.facts, 'dense'),
+    ]);
+  };
+  more.addEventListener('change', showExtra);
+  s.renderSummary = () => {
+    fill(sumlist,
+      summaryLines(s).map(line => h('li', null, line.map(seg => (seg.b ? h('b', null, seg.t) : seg.t)))),
+      s.deep.status === 'running' && h('li', { class: 'pending' }, 'Still reading matches in full: ' + pct(s.deep.done, s.matchIds.length) + '%'));
+    const listed = s.catalog.filter(e => e.listed !== false);
+    const shown = new Set([...s.picks, ...s.scanPicks].map(e => e.id));
+    const chosen = more.value || listed.find(e => !shown.has(e.id))?.id;
+    fill(more,
+      STAT_GROUPS.map(group => {
+        const options = listed.filter(e => e.group === group).map(e => h('option', { value: e.id }, e.label));
+        return options.length ? h('optgroup', { label: group }, options) : null;
+      }));
+    more.value = listed.some(e => e.id === chosen) ? chosen : listed[0]?.id || '';
+    showExtra();
+  };
   s.renderSummary();
   const status = h('span', { role: 'status', 'aria-live': 'polite' });
   const missing = s.matches - s.detailed;
@@ -1847,6 +1967,10 @@ function buildStory(s) {
       'Matches up to ' + new Date(DATA_UNTIL * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) + '. ',
       'Fan project, not affiliated with Valve. Data from ',
       h('a', { href: 'https://deadlock-api.com', target: '_blank', rel: 'noopener' }, 'deadlock-api.com'), '.'));
+  parts.lookup = section({ cls: 'summary lookup' },
+    h('div', { class: 'kicker' }, 'Every stat'),
+    more, extra,
+    h('div', { class: 'note' }, 'Version ' + BUILD));
 
   return parts;
 }
@@ -1914,7 +2038,7 @@ function showStory(s) {
 
   /** Puts the current set of cards on screen; `keep` is the card to stay on. */
   const mount = keep => {
-    cards = [...parts.head, ...parts.picks, parts.scan, ...parts.scanPicks, parts.twin, ...parts.lists, parts.summary].filter(Boolean);
+    cards = [...parts.head, ...parts.picks, parts.scan, ...parts.scanPicks, parts.twin, parts.summary, parts.lookup].filter(Boolean);
     ticks.replaceChildren(...cards.map(() => h('i')));
     cards.forEach((c, i) => {
       c.querySelector(':scope > .next')?.remove();
@@ -1936,16 +2060,13 @@ function showStory(s) {
   s.onScanStart = () => { if (parts.scan) renderScan(s, parts.scan); s.renderSummary(); };
   s.onScanDone = () => {
     const at = cards[Math.round(story.scrollTop / story.clientHeight)] || null;
-    const listAt = parts.lists.indexOf(at);
     const onScan = at === parts.scan;
-    const catalog = buildCatalog(s);
-    s.scanPicks = pickHighlights(catalog.filter(e => e.scan), SCAN_CARDS, 0);
+    s.catalog = buildCatalog(s);
+    s.scanPicks = pickHighlights(s.catalog.filter(e => e.scan), SCAN_CARDS, 0);
     parts.scan = null;
     parts.scanPicks = s.scanPicks.map(e => statCard(s, e));
-    parts.lists = listCards(catalog);
     s.renderSummary();
-    mount(onScan ? parts.scanPicks[0] || parts.twin || parts.lists[0]
-      : listAt >= 0 ? parts.lists[Math.min(listAt, parts.lists.length - 1)] : at);
+    mount(onScan ? parts.scanPicks[0] || parts.twin || parts.summary : at);
   };
 
   show('story');
